@@ -3,9 +3,13 @@
 
     <!-- Routers are reached over plain http on the LAN; without this, Android
          blocks every ubus call from the packaged app. -->
+    <!-- allowBackup=false + dataExtractionRules: the router password is
+         stored in WebView localStorage and must not leave the device via
+         Android cloud backup, adb backup, or device transfer. -->
     <application
         android:usesCleartextTraffic="true"
-        android:allowBackup="true"
+        android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
