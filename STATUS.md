@@ -7,6 +7,11 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Dependency updates - 2026-12-22
+
+- Took the routine npm bumps from PR #79 without its Capacitor 8 to 9 upgrade. Dependabot now groups `@capacitor/*` separately.
+- Capacitor 9 is still open: the native projects need migrating (`ios/App/CapApp-SPM/Package.swift` pins 8.1.0) and Android and iOS builds need running. CI builds neither.
+
 ## Status dashboard subscriptions
 
 - StatusModule listens to uptime, traffic history and the reboot action, rather than the whole store.

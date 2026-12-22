@@ -8,6 +8,11 @@ updates:
       time: "06:00"
       timezone: "Europe/Helsinki"
     groups:
+      # Native iOS/Android projects must move with these, so they cannot ride
+      # along with routine bumps. A dependency joins the first group it matches.
+      capacitor:
+        patterns:
+          - "@capacitor/*"
       all-npm:
         patterns:
           - "*"
