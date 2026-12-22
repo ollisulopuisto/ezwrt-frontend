@@ -7,10 +7,19 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Capacitor 9 migration - 2026-12-22
+
+- Moved `@capacitor/*` to 9.2 and migrated both native projects with `cap migrate`. This drops Android 7 (minimum API 24 to 26) and iOS 15 (minimum 15 to 16).
+- iOS now starts from a SwiftUI `App` struct instead of `Main.storyboard`. Android draws edge to edge, and release builds are minified with R8.
+- Development and CI need Node 24, because the Capacitor CLI refuses older versions.
+- `@typescript/native` moved from 7.0 to 7.1, which typescript-eslint requires. The mismatch made Dependabot write lockfiles that `npm ci` rejects (PRs #79 and #81).
+- New `native.yml` workflow compiles Android (debug and release) and iOS (simulator). Compiling is all it proves.
+- OPEN: neither app has been launched on a phone or simulator since the migration. Check that nothing sits under the status or navigation bar, and that the minified Android release can log in to a router.
+
 ## Dependency updates - 2026-12-22
 
 - Took the routine npm bumps from PR #79 without its Capacitor 8 to 9 upgrade. Dependabot now groups `@capacitor/*` separately.
-- Capacitor 9 is still open: the native projects need migrating (`ios/App/CapApp-SPM/Package.swift` pins 8.1.0) and Android and iOS builds need running. CI builds neither.
+- Capacitor 9 followed separately; see below.
 
 ## Status dashboard subscriptions
 

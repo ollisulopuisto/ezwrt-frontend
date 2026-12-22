@@ -128,7 +128,7 @@ To run EZ-WRT locally for development:
 
 **Prerequisites:**
 
-*   Node.js 20.19+ or 22.12+ (required by Vite 7).
+*   Node.js 24+ (required by the Capacitor 9 CLI).
 *   npm (comes with Node.js)
 *   Git
 
@@ -166,7 +166,9 @@ To run EZ-WRT locally for development:
 
 ### 3. Build and Deploy (Capacitor for Native Mobile Apps)
 
-The project is configured with Capacitor to build native iOS and Android applications.
+The project is configured with Capacitor 9 to build native iOS and Android applications.
+The apps run on Android 8.0 (API 26) or newer and iOS 16 or newer. Building needs
+Node.js 24+, and for Android also JDK 21 and Android SDK 37.
 
 1.  **Build the web application:**
     ```bash
