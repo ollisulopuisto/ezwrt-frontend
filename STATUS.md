@@ -7,6 +7,11 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Status dashboard subscriptions
+
+- StatusModule listens to uptime, traffic history and the reboot action, rather than the whole store.
+- A mounted React Profiler fixture went from 20 to 0 dashboard commits for 20 unrelated state updates. It still checks uptime, chart points and the current reboot handler. No router or device timing was measured.
+
 ## PR #56 review follow-up - 2026-11-09
 
 - Added a mounted React Profiler test with the real Zustand store, rather than

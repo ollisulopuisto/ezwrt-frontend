@@ -5,7 +5,9 @@ const CHART_WIDTH = 300;
 const CHART_HEIGHT = 100;
 
 export const StatusModule: React.FC = () => {
-  const { uptime, trafficHistory, rebootRouter } = useStore();
+  const uptime = useStore((state) => state.uptime);
+  const trafficHistory = useStore((state) => state.trafficHistory);
+  const rebootRouter = useStore((state) => state.rebootRouter);
 
   const formatUptime = (seconds: number) => {
     const d = Math.floor(seconds / (3600*24));
