@@ -56,15 +56,23 @@ head1() { echo; echo "== $1"; }
 # No jq: OpenWrt boxes and stock macOS may not have it, and the fields we need
 # are simple enough to pull out with sed.
 
-rpc() { # rpc <method> <params-json>
+rpc() { # rpc <session> <object> <method> <args-json>
+  # uhttpd-mod-ubus takes one JSON-RPC method, "call", with these four params.
   # Body goes via stdin (-d @-), not argv: with -d "<json>" the password and
   # session tokens are readable in `ps` for the duration of every request.
-  printf '{"jsonrpc":"2.0","id":1,"method":"%s","params":%s}' "$1" "$2" \
+  printf '{"jsonrpc":"2.0","id":1,"method":"call","params":["%s","%s","%s",%s]}' "$1" "$2" "$3" "$4" \
     | curl -s --max-time "$CURL_TIMEOUT" -H 'Content-Type: application/json' \
         -d @- "$API" 2>/dev/null
 }
 
-code_of() { printf '%s' "$1" | sed -n 's/.*"result":\[\([0-9][0-9]*\).*/\1/p'; }
+NULL_SESSION=00000000000000000000000000000000
+
+code_of() { # ubus status, or uhttpd's own (negative) error code
+  case "$1" in
+    *'"error":'*) printf '%s' "$1" | sed -n 's/.*"code":\(-[0-9][0-9]*\).*/\1/p' ;;
+    *) printf '%s' "$1" | sed -n 's/.*"result":\[\([0-9][0-9]*\).*/\1/p' ;;
+  esac
+}
 session_of() { printf '%s' "$1" | sed -n 's/.*"ubus_rpc_session":"\([^"]*\)".*/\1/p'; }
 value_of() { printf '%s' "$1" | sed -n 's/.*"value":"\([^"]*\)".*/\1/p'; }
 
@@ -81,21 +89,20 @@ explain() {
     6) echo "permission denied — check the ezwrt ACL and re-run the installer" ;;
     7) echo "timeout" ;;
     8) echo "not supported" ;;
+    -32000) echo "no such ubus object — is that service installed and running?" ;;
+    -32002) echo "access denied — session expired, or the ezwrt ACL lacks this method" ;;
     *) echo "status $1" ;;
   esac
 }
 
 login() { # login -> prints session id
-  session_of "$(rpc session.login "{\"username\":\"$USERNAME\",\"password\":\"$PASSWORD\"}")"
+  # Backslash and double quote are legal in a password but not in bare JSON.
+  _pw=$(printf '%s' "$PASSWORD" | sed 's/[\\"]/\\&/g')
+  session_of "$(rpc "$NULL_SESSION" session login "{\"username\":\"$USERNAME\",\"password\":\"$_pw\"}")"
 }
 
-call() { # call <session> <method> <extra-params-without-braces>
-  _s="$1"; _m="$2"; _p="$3"
-  if [ -n "$_p" ]; then
-    rpc "$_m" "{$_p,\"ubus_rpc_session\":\"$_s\"}"
-  else
-    rpc "$_m" "{\"ubus_rpc_session\":\"$_s\"}"
-  fi
+call() { # call <session> <object.method> <args-without-braces>
+  rpc "$1" "${2%.*}" "${2##*.}" "{$3}"
 }
 
 check() { # check <label> <response>
@@ -128,7 +135,7 @@ head1 "0. Endpoint and CORS"
 
 RAW=$(curl -s -i --max-time "$CURL_TIMEOUT" -H 'Content-Type: application/json' \
   -H 'Origin: http://ezwrt.invalid' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"session.login","params":{"username":"","password":""}}' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"call","params":["00000000000000000000000000000000","session","login",{"username":"","password":""}]}' \
   "$API" 2>/dev/null)
 
 if [ -z "$RAW" ]; then
@@ -152,7 +159,7 @@ head1 "1. Authentication"
 
 SESSION=$(login)
 if [ -z "$SESSION" ]; then
-  fail "login failed for $USERNAME — wrong password, or rpcd is not granting session.login"
+  fail "login failed for $USERNAME — wrong password, or rpcd is not granting session login"
   echo
   echo "Cannot continue without a session."
   exit 1
@@ -235,11 +242,11 @@ else
 fi
 
 # --- 4. Apply with rollback, confirmed from a NEW session --------------------
-head1 "4. Safe Apply: confirm from a new session (the critical one)"
+head1 "4. Safe Apply: confirm after logging in again (the critical one)"
 
-# Note: running this against mock-server/ always passes, because the mock hands
-# out one fixed session id. Only a real router can answer this one.
-info "Applying with a 20s rollback timer, then confirming from a fresh login."
+# rpcd takes a confirm only from the session that applied, but hands that
+# session back to anyone logging in as the same user while the apply is pending.
+info "Applying with a 20s rollback timer, then confirming after a fresh login."
 APPLY=$(call "$SESSION" uci.apply '"rollback":true,"timeout":20')
 if ! check "uci apply with rollback" "$APPLY"; then
   info "Without this the app has no safety net at all."
@@ -250,7 +257,7 @@ else
   else
     pass "logged in again (simulating a reconnect after being disconnected)"
     CONFIRM=$(call "$SESSION2" uci.confirm '')
-    if check "uci confirm accepted from the new session" "$CONFIRM"; then
+    if check "uci confirm accepted after logging in again" "$CONFIRM"; then
       info "Waiting 25s to prove the change is not rolled back anyway..."
       sleep 25
       READBACK=$(call "$SESSION2" uci.get \
@@ -259,14 +266,14 @@ else
         pass "change survived the timer — reconnect-then-confirm works"
       else
         fail "change was rolled back despite the confirm"
-        info "The pending apply is bound to the session that applied it."
+        info "This rpcd does not hand back the pending apply's session on login."
         info "A user disconnected by their own change could never confirm it,"
         info "so every such change would revert. Report this — the app would"
         info "need to warn instead of promising a safety net."
       fi
       SESSION="$SESSION2"
     else
-      info "Confirm is rejected from a different session than the apply."
+      info "This rpcd does not hand back the pending apply's session on login."
       info "Same consequence as above. Waiting out the timer before continuing..."
       sleep 22
     fi
@@ -322,15 +329,6 @@ case "$(code_of "$ADB")" in
     ;;
   *) skip "adblock not installed or not readable — $(explain "$(code_of "$ADB")")" ;;
 esac
-
-SVC=$(call "$SESSION" service.list '"name":"adblock"')
-if [ "$(code_of "$SVC")" = "0" ]; then
-  INSTANCES=$(printf '%s' "$SVC" | sed -n 's/.*"instances":{"\([^"]*\)".*/\1/p')
-  if [ -n "$INSTANCES" ]; then
-    info "service list adblock reports instance key: '$INSTANCES'"
-    info "(the app treats any running instance as 'on', so this is informational)"
-  fi
-fi
 
 # --- 7. Cleanup --------------------------------------------------------------
 head1 "7. Cleanup"

@@ -1,0 +1,9 @@
+config rpcd
+	option socket '/var/run/ubus/ubus.sock'
+	option timeout '30'
+
+config login
+	option username 'root'
+	option password '$1$ezwrt$PkJRgTddgDM1arWwi5y55.'
+	list read '*'
+	list write '*'

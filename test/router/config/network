@@ -1,0 +1,10 @@
+config interface 'lan'
+	option proto 'static'
+
+config interface 'wan'
+	option proto 'dhcp'
+
+config interface 'wg0'
+	option proto 'wireguard'
+	option private_key 'not-a-real-key'
+	option disabled '1'

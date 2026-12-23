@@ -150,8 +150,9 @@ To run EZ-WRT locally for development:
     ```
     This will start the mock server on `http://localhost:3001`. It models UCI
     semantics (including rejecting `uci set` on a section that does not exist)
-    and returns real ubus error codes for unimplemented calls, so a call that
-    would fail on a router also fails here.
+    and returns real ubus error codes for unimplemented calls. Log in with
+    `root` / `admin`. To run the tests against the real OpenWrt daemons instead of
+    the mock, use `npm run test:router` (needs Docker).
 4.  **Start the Frontend Development Server:**
     To connect to the mock server (when `import.meta.env.DEV` is true), the Vite proxy is configured to forward `/ubus` requests to `http://localhost:3001`.
     ```bash

@@ -58,20 +58,23 @@ describe('mock-server ubus logging', () => {
     });
   });
 
-  it('does not interpolate the externally-controlled method into the log format string', async () => {
+  const call = (object: string, args: object) =>
+    postJson({ jsonrpc: '2.0', id: 1, method: 'call', params: ['0'.repeat(32), object, 'login', args] });
+
+  it('does not interpolate externally-controlled names into the log format string', async () => {
     const log = vi.mocked(console.log);
-    // A method containing format-specifier-like characters must not be able to
-    // influence the format string (CodeQL: js/tainted-format-string).
-    const taintedMethod = `session.login %s %j`;
-    await postJson({ method: taintedMethod, params: {}, id: 1 });
+    // CodeQL: js/tainted-format-string.
+    await call('session %s %j', {});
 
     expect(log).toHaveBeenCalledTimes(1);
     // The format string stays static; the tainted value is a separate argument.
-    expect(log.mock.calls[0][0]).toBe('[ubus]');
-    expect(log.mock.calls[0][1]).toBe(taintedMethod);
-    expect(String(log.mock.calls[0][0])).not.toContain('%');
+    expect(log.mock.calls[0].slice(0, 2)).toEqual(['[ubus]', 'session %s %j']);
   });
 
+  it('never logs credentials', async () => {
+    await call('session', { username: 'root', password: 'hunter2' });
+    expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain('hunter2');
+  });
 });
 
 describe('index.html security headers', () => {

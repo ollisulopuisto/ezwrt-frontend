@@ -3,12 +3,15 @@ import { afterAll, describe, it, expect, beforeEach, vi } from 'vitest';
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
 
-const jsonResponse = (result: unknown) => ({
+const respond = (reply: object) => ({
   ok: true,
   status: 200,
   statusText: 'OK',
-  json: () => Promise.resolve({ jsonrpc: '2.0', id: 1, result }),
+  json: () => Promise.resolve({ jsonrpc: '2.0', id: 1, ...reply }),
 });
+
+/** What uhttpd itself answers for an expired session: an error, not a result. */
+const ACCESS_DENIED = { error: { code: -32002, message: 'Access denied' } };
 
 const OK = 0;
 const METHOD_NOT_FOUND = 3;
@@ -26,16 +29,22 @@ const loadClient = async () => {
   return ubusClient;
 };
 
+type Client = Awaited<ReturnType<typeof loadClient>>;
+
 const queue = (...results: unknown[]) => {
-  results.forEach((result) => mockFetch.mockResolvedValueOnce(jsonResponse(result)));
+  results.forEach((result) => mockFetch.mockResolvedValueOnce(
+    respond(Array.isArray(result) ? { result } : result as object)
+  ));
 };
 
-const requests = () =>
+const bodies = () =>
   mockFetch.mock.calls.map((call) => JSON.parse(call[1].body as string));
 
-interface WifiConfig {
-  values: { radio0: { ssid: string } };
-}
+/** Requests with the [session, object, method, args] envelope unpacked. */
+const requests = () =>
+  bodies().map(({ params: [session, object, method, params] }) => ({
+    session, method: `${object}.${method}`, params,
+  }));
 
 describe('UbusClient', () => {
   beforeEach(() => {
@@ -56,11 +65,86 @@ describe('UbusClient', () => {
     expect(sessionId).toBe('deadbeef1234');
   });
 
+  it('should send every request as the one JSON-RPC method uhttpd accepts', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK, {}]);
+
+    await client.getNetworkStats('eth1');
+
+    expect(bodies()).toEqual([
+      {
+        jsonrpc: '2.0', id: 1, method: 'call',
+        params: ['0'.repeat(32), 'session', 'login', { username: 'root', password: 'admin' }],
+      },
+      {
+        jsonrpc: '2.0', id: 1, method: 'call',
+        params: ['deadbeef1234', 'network.device', 'status', { name: 'eth1' }],
+      },
+    ]);
+  });
+
+  it('should share one login between calls made at the same time', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK, {}], [OK, {}], [OK, {}]);
+
+    await Promise.all([client.getSystemStatus(), client.getFirewallRules(), client.getDevices()]);
+
+    expect(requests().filter((body) => body.method === 'session.login')).toHaveLength(1);
+  });
+
+  it('should retry the login after a failed one', async () => {
+    const client = await loadClient();
+    queue([PERMISSION_DENIED], LOGIN_OK, [OK, { uptime: 1 }]);
+
+    await expect(client.getSystemStatus()).rejects.toMatchObject({ name: 'LoginError' });
+    await expect(client.getSystemStatus()).resolves.toEqual({ uptime: 1 });
+  });
+
+  it('should not renew the session when only one config is denied', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [PERMISSION_DENIED]);
+
+    await expect(client.getSqmConfig()).rejects.toMatchObject({ code: PERMISSION_DENIED });
+    expect(requests()).toHaveLength(2);
+  });
+
+  it('should give up after renewing the session once', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, ACCESS_DENIED, LOGIN_OK, ACCESS_DENIED);
+
+    await expect(client.getSystemStatus()).rejects.toMatchObject({ code: PERMISSION_DENIED });
+    expect(requests()).toHaveLength(4);
+  });
+
+  it('should treat a missing ubus object as an unavailable method', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, { error: { code: -32000, message: 'Object not found' } });
+
+    await expect(client.getDevices()).rejects.toMatchObject({ code: METHOD_NOT_FOUND });
+  });
+
+  it('should refuse to apply half a change when the session expired mid-way', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK], ACCESS_DENIED, [OK, { ubus_rpc_session: 'second' }], [OK]);
+
+    await client.setWifiConfig('default_radio0', { ssid: 'A' });
+    await expect(client.setWifiConfig('default_radio1', { ssid: 'B' })).rejects.toThrow(/session expired/);
+  });
+
+  it('should read leases from routers whose odhcpd uses the older table name', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK, { device: { 'br-lan': { leases: [{ mac: '001122334455', address: '10.0.0.2' }] } } }]);
+
+    await expect(client.getDevices()).resolves.toEqual([
+      { ip: '10.0.0.2', mac: '00:11:22:33:44:55', hostname: '' },
+    ]);
+  });
+
   it('should fetch wifi config', async () => {
     const client = await loadClient();
     queue(LOGIN_OK, [OK, { values: { radio0: { ssid: 'EZ-WRT 2.4GHz' } } }]);
 
-    const config = await client.getWifiConfig() as WifiConfig;
+    const config = await client.getWifiConfig();
     expect(config.values.radio0.ssid).toBe('EZ-WRT 2.4GHz');
   });
 
@@ -73,12 +157,12 @@ describe('UbusClient', () => {
 
     const logins = requests().filter((body) => body.method === 'session.login');
     expect(logins).toHaveLength(1);
-    expect(requests()[2].params.ubus_rpc_session).toBe('deadbeef1234');
+    expect(requests()[2].session).toBe('deadbeef1234');
   });
 
   it('should re-login and retry once when the session has expired', async () => {
     const client = await loadClient();
-    queue(LOGIN_OK, [PERMISSION_DENIED, {}], LOGIN_OK, [OK, { uptime: 42 }]);
+    queue(LOGIN_OK, ACCESS_DENIED, LOGIN_OK, [OK, { uptime: 42 }]);
 
     const status = await client.getSystemStatus() as { uptime: number };
 
@@ -163,6 +247,69 @@ describe('UbusClient', () => {
     expect(requests()).toHaveLength(0);
   });
 
+  it.each([
+    ['router', (c: Client) => c.setBaseUrl('http://10.0.0.9')],
+    ['user', (c: Client) => c.setCredentials('admin', 'admin')],
+    ['password', (c: Client) => c.setCredentials('root', 'other')],
+  ])('should never reuse a session after the %s changes', async (_what, change) => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK, {}], [OK, { ubus_rpc_session: 'second' }], [OK, {}]);
+    await client.getSystemStatus();
+    // Repeating the same settings, as every poll does, keeps the session.
+    client.setBaseUrl('http://127.0.0.1:3001/ubus');
+    client.setCredentials('root', 'admin');
+
+    change(client);
+    await client.getSystemStatus();
+
+    expect(requests().map((body) => body.session)).toEqual([
+      '0'.repeat(32), 'deadbeef1234', '0'.repeat(32), 'second',
+    ]);
+  });
+
+  it('should turn a bare address into an http URL', async () => {
+    const client = await loadClient();
+    client.setBaseUrl('192.168.1.1');
+    queue(LOGIN_OK, [OK, {}]);
+    await client.getSystemStatus();
+    expect(mockFetch.mock.calls[0][0]).toBe('http://192.168.1.1/ubus');
+  });
+
+  it('should change only the WiFi field it was given', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK], [OK]);
+    await client.setWifiConfig('default_radio0', { ssid: 'Only-Name' });
+    await client.setWifiConfig('default_radio0', { key: 'only-password' });
+    expect(requests().slice(1).map((body) => body.params.values)).toEqual([
+      { ssid: 'Only-Name' }, { key: 'only-password' },
+    ]);
+  });
+
+  it('should not create a section when the edit failed for another reason', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [PERMISSION_DENIED]);
+    await expect(client.toggleDeviceInternet('00:11:22:33:44:55', true))
+      .rejects.toMatchObject({ code: PERMISSION_DENIED });
+    expect(requests()).toHaveLength(2);
+  });
+
+  it('should not bypass the rollback timer when an apply is refused', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [PERMISSION_DENIED]);
+    // Only a router without uci.apply gets the unprotected commit.
+    await expect(client.applyChanges(['wireless'])).rejects.toMatchObject({ code: PERMISSION_DENIED });
+    expect(requests().map((body) => body.method)).toEqual(['session.login', 'uci.apply']);
+  });
+
+  it('should clean up port forward names and values before they become a section', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [NOT_FOUND], [OK]);
+    await client.addFirewallRule({ name: 'My NAS; rm -rf', src_dport: ' 8080 ', dest_ip: ' 192.168.1.5 ', dest_port: 80 });
+    const { params } = requests()[2];
+    expect(params.name).toBe('ezwrt_fwd_My_NAS__rm__rf');
+    expect(params.values).toMatchObject({ src_dport: '8080', dest_ip: '192.168.1.5', dest_port: '80' });
+  });
+
   it('should apply with a rollback timer', async () => {
     const client = await loadClient();
     queue(LOGIN_OK, [OK, {}]);
@@ -203,7 +350,7 @@ describe('UbusClient', () => {
 
   it('should report a missing reload permission instead of failing silently', async () => {
     const client = await loadClient();
-    queue(LOGIN_OK, [METHOD_NOT_FOUND, {}], [OK, {}], [PERMISSION_DENIED, {}], LOGIN_OK, [PERMISSION_DENIED, {}]);
+    queue(LOGIN_OK, [METHOD_NOT_FOUND, {}], [OK, {}], ACCESS_DENIED, LOGIN_OK, ACCESS_DENIED);
 
     await expect(client.applyChanges(['wireless']))
       .rejects.toThrow(/did not reload it.*installer/s);

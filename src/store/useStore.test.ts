@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 class LocalStorageMock {
   private store = new Map<string, string>();
@@ -33,13 +33,13 @@ const makeClient = () => ({
   login: vi.fn().mockResolvedValue('session'),
   getWifiConfig: vi.fn().mockResolvedValue(WIFI),
   getWanDevice: vi.fn().mockResolvedValue('eth1'),
-  getAdblockStatus: vi.fn().mockResolvedValue({ adblock: { instances: { instance1: { running: true } } } }),
+  getAdblockEnabled: vi.fn().mockResolvedValue(true),
   getSystemStatus: vi.fn().mockResolvedValue({ uptime: 120 }),
   getNetworkStats: vi.fn().mockResolvedValue({ statistics: { rx_bytes: 0, tx_bytes: 0 } }),
   getFirewallRules: vi.fn().mockResolvedValue({ values: {} }),
   getSqmConfig: vi.fn().mockResolvedValue({ values: {} }),
   setFlowOffloading: vi.fn().mockResolvedValue(undefined),
-  getDevices: vi.fn().mockResolvedValue({ device: {} }),
+  getDevices: vi.fn().mockResolvedValue([]),
   getVpnStatus: vi.fn().mockResolvedValue({ up: false, uptime: 0 }),
   toggleGuestWifi: vi.fn().mockResolvedValue(undefined),
   setAdblockEnabled: vi.fn().mockResolvedValue(undefined),
@@ -47,6 +47,13 @@ const makeClient = () => ({
   applyChanges: vi.fn().mockResolvedValue('rollback'),
   confirmChanges: vi.fn().mockResolvedValue(undefined),
   rollbackChanges: vi.fn().mockResolvedValue(undefined),
+  discardStaged: vi.fn(),
+  toggleVpn: vi.fn().mockResolvedValue(undefined),
+  setInterfaceUp: vi.fn().mockResolvedValue(undefined),
+  toggleDeviceInternet: vi.fn().mockResolvedValue(undefined),
+  setDeviceSchedule: vi.fn().mockResolvedValue(undefined),
+  addFirewallRule: vi.fn().mockResolvedValue(undefined),
+  reboot: vi.fn().mockResolvedValue(undefined),
 });
 
 type Client = ReturnType<typeof makeClient>;
@@ -122,7 +129,7 @@ describe('useStore fetchData', () => {
   it('keeps working when optional services are unavailable', async () => {
     const client = makeClient();
     client.getVpnStatus.mockRejectedValue(new Error('Not found'));
-    client.getAdblockStatus.mockRejectedValue(new Error('Not found'));
+    client.getAdblockEnabled.mockRejectedValue(new Error('Not found'));
     const { useStore } = await loadStore(client);
 
     await useStore.getState().fetchData();
@@ -240,6 +247,34 @@ describe('settings snapshot', () => {
     for (const call of client.setWifiConfig.mock.calls) {
       expect(call[1]).not.toHaveProperty('key');
     }
+  });
+
+  it('restores adblock, guest WiFi and VPN, touching adblock and VPN only if they differ', async () => {
+    const restore = async (saved: { adblockEnabled: boolean; vpnEnabled: boolean }) => {
+      const client = makeClient();
+      vi.stubGlobal('window', { confirm: vi.fn(() => true) });
+      localStorage.clear();
+      localStorage.setItem('ezwrtSettingsBackupV1', JSON.stringify({
+        savedAt: '2026-01-01T00:00:00.000Z', wifi: {}, guestWifiEnabled: true, ...saved,
+      }));
+      const { useStore } = await loadStore(client);
+      await useStore.getState().fetchData();
+      await useStore.getState().restoreSettingsBackup();
+      expect(client.applyChanges).toHaveBeenCalledWith(['wireless', 'adblock', 'network']);
+      expect(client.toggleGuestWifi).toHaveBeenCalledWith(true, 'guest');
+      return client;
+    };
+
+    // The router reports adblock on and the VPN down.
+    const same = await restore({ adblockEnabled: true, vpnEnabled: false });
+    expect(same.setAdblockEnabled).not.toHaveBeenCalled();
+    expect(same.toggleVpn).not.toHaveBeenCalled();
+    expect(same.setInterfaceUp).not.toHaveBeenCalled();
+
+    const different = await restore({ adblockEnabled: false, vpnEnabled: true });
+    expect(different.setAdblockEnabled).toHaveBeenCalledWith(false);
+    expect(different.toggleVpn).toHaveBeenCalledWith(true, 'wg0');
+    expect(different.setInterfaceUp).toHaveBeenCalledWith(true, 'wg0');
   });
 
   it('rejects restoring a snapshot with an invalid or injected SSID', async () => {
@@ -477,6 +512,7 @@ describe('apply with rollback', () => {
     await useStore.getState().confirmApply();
 
     expect(client.confirmChanges).toHaveBeenCalled();
+    expect(client.discardStaged).not.toHaveBeenCalled();
     expect(useStore.getState().pendingApply).toBeNull();
     expect(localStorage.getItem('ezwrtPendingApplyV1')).toBeNull();
   });
@@ -490,6 +526,8 @@ describe('apply with rollback', () => {
     await useStore.getState().revertApply();
 
     expect(client.rollbackChanges).toHaveBeenCalled();
+    // rpcd stages the rejected edit again; keeping the session would re-apply it.
+    expect(client.discardStaged).toHaveBeenCalledTimes(1);
     expect(useStore.getState().pendingApply).toBeNull();
     expect(useStore.getState().settingsMessage).toMatch(/reverted/i);
   });
@@ -502,6 +540,7 @@ describe('apply with rollback', () => {
 
     await useStore.getState().applyExpired();
 
+    expect(client.discardStaged).toHaveBeenCalledTimes(1);
     expect(useStore.getState().pendingApply).toBeNull();
     expect(useStore.getState().settingsMessage).toMatch(/restored the previous settings/i);
   });
@@ -675,5 +714,312 @@ describe('apply with rollback', () => {
     expect(client.applyChanges).not.toHaveBeenCalled();
     expect(client.setWifiConfig).not.toHaveBeenCalled();
     expect(useStore.getState().error).toMatch(/Invalid section name/i);
+  });
+});
+
+describe('router actions', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', new LocalStorageMock());
+  });
+
+  const MAC = '00:11:22:33:44:55';
+
+  it('stages each change in its own config with the values the user chose', async () => {
+    const forward = { name: 'NAS', src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80' };
+    type Store = Awaited<ReturnType<typeof loadStore>>['useStore'];
+    const cases: [(store: Store) => Promise<void>, keyof Client, unknown[], string][] = [
+      [(s) => s.getState().toggleDeviceInternet(MAC, true), 'toggleDeviceInternet', [MAC, true], 'firewall'],
+      [(s) => s.getState().setDeviceSchedule(MAC, '21:00', '07:00', true), 'setDeviceSchedule', [MAC, '21:00', '07:00', true], 'firewall'],
+      [(s) => s.getState().addFirewallRule(forward), 'addFirewallRule', [forward], 'firewall'],
+      [(s) => s.getState().toggleVpn(), 'toggleVpn', [true, 'wg0'], 'network'],
+      [(s) => s.getState().toggleAdblock(), 'setAdblockEnabled', [false], 'adblock'],
+    ];
+    for (const [act, method, args, config] of cases) {
+      const client = makeClient();
+      const { useStore } = await loadStore(client);
+      localStorage.removeItem('ezwrtPendingApplyV1');
+      useStore.setState({ pendingApply: null });
+      await useStore.getState().fetchData();
+
+      await act(useStore);
+
+      expect(client[method], method).toHaveBeenCalledWith(...args);
+      expect(client.applyChanges, method).toHaveBeenCalledWith([config]);
+      expect(useStore.getState().pendingApply, method).not.toBeNull();
+    }
+  });
+
+  it('brings the VPN interface up only after the change is applied', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+
+    await useStore.getState().toggleVpn();
+
+    expect(client.setInterfaceUp).toHaveBeenCalledWith(true, 'wg0');
+    expect(client.setInterfaceUp.mock.invocationCallOrder[0])
+      .toBeGreaterThan(client.applyChanges.mock.invocationCallOrder[0]);
+  });
+
+  it('disconnects a VPN that is up', async () => {
+    const client = makeClient();
+    client.getVpnStatus.mockResolvedValue({ up: true, uptime: 5, 'ipv4-address': [{ address: '10.0.0.2' }] });
+    const { useStore } = await loadStore(client);
+    await useStore.getState().fetchData();
+    expect(useStore.getState().vpnStatus).toEqual({ up: true, ip: '10.0.0.2', uptime: 5 });
+
+    await useStore.getState().toggleVpn();
+
+    expect(client.toggleVpn).toHaveBeenCalledWith(false, 'wg0');
+    expect(client.setInterfaceUp).toHaveBeenCalledWith(false, 'wg0');
+  });
+
+  it('still offers confirm and undo when the step after the apply fails', async () => {
+    const client = makeClient();
+    client.setInterfaceUp.mockRejectedValue(new Error('boom'));
+    const { useStore } = await loadStore(client);
+
+    await useStore.getState().toggleVpn();
+
+    expect(useStore.getState().pendingApply).not.toBeNull();
+    // The change is live, so its session must survive to confirm it.
+    expect(client.discardStaged).not.toHaveBeenCalled();
+  });
+
+  it('reboots only after the user agrees', async () => {
+    const client = makeClient();
+    const confirm = vi.fn(() => false);
+    vi.stubGlobal('window', { confirm });
+    vi.stubGlobal('alert', vi.fn());
+    const { useStore } = await loadStore(client);
+
+    await useStore.getState().rebootRouter();
+    expect(client.reboot).not.toHaveBeenCalled();
+
+    confirm.mockReturnValue(true);
+    await useStore.getState().rebootRouter();
+    expect(client.reboot).toHaveBeenCalledTimes(1);
+  });
+
+  it('discards staged edits when a change fails before it is applied', async () => {
+    const client = makeClient();
+    client.setAdblockEnabled.mockRejectedValue(new Error('boom'));
+    const { useStore } = await loadStore(client);
+
+    await useStore.getState().toggleAdblock();
+
+    expect(client.applyChanges).not.toHaveBeenCalled();
+    expect(client.discardStaged).toHaveBeenCalledTimes(1);
+    expect(useStore.getState().pendingApply).toBeNull();
+    expect(useStore.getState().error).not.toBeNull();
+  });
+
+  it('starts no countdown when there was nothing to change', async () => {
+    const client = makeClient();
+    client.applyChanges.mockResolvedValue('unchanged');
+    const { useStore } = await loadStore(client);
+
+    await useStore.getState().toggleAdblock();
+
+    expect(useStore.getState().pendingApply).toBeNull();
+    expect(useStore.getState().settingsMessage).toMatch(/Nothing to change/);
+  });
+
+  it('names a rejected login instead of blaming the connection', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    const { LoginError } = await import('../services/UbusClient');
+    client.getWifiConfig.mockRejectedValue(new LoginError(6));
+
+    await useStore.getState().fetchData();
+
+    expect(useStore.getState().error).toMatch(/username and password/);
+  });
+});
+
+describe('settling an apply when the router disagrees', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', new LocalStorageMock());
+  });
+
+  const pendingStore = async (client: Client) => {
+    const { useStore } = await loadStore(client);
+    await useStore.getState().toggleAdblock();
+    const { UbusError } = await import('../services/UbusClient');
+    return { useStore, UbusError };
+  };
+
+  it('keeps the countdown when the confirm fails', async () => {
+    const client = makeClient();
+    const { useStore } = await pendingStore(client);
+    client.confirmChanges.mockRejectedValue(new Error('offline'));
+
+    await useStore.getState().confirmApply();
+
+    expect(useStore.getState().pendingApply).not.toBeNull();
+    expect(useStore.getState().error).not.toBeNull();
+  });
+
+  it('does not claim a change was kept when the timer beat the confirm', async () => {
+    const client = makeClient();
+    const { useStore, UbusError } = await pendingStore(client);
+    client.confirmChanges.mockRejectedValue(new UbusError('uci', 'confirm', 5));
+
+    await useStore.getState().confirmApply();
+
+    expect(useStore.getState().pendingApply).toBeNull();
+    expect(useStore.getState().settingsMessage).toMatch(/restored the previous settings/);
+  });
+
+  it('does not claim a change was reverted when the undo failed', async () => {
+    const client = makeClient();
+    const { useStore } = await pendingStore(client);
+    client.rollbackChanges.mockRejectedValue(new Error('offline'));
+
+    await useStore.getState().revertApply();
+
+    expect(useStore.getState().pendingApply).not.toBeNull();
+    expect(useStore.getState().settingsMessage).toMatch(/Could not undo/);
+  });
+
+  it('accepts an undo the router already did by itself', async () => {
+    const client = makeClient();
+    const { useStore, UbusError } = await pendingStore(client);
+    client.rollbackChanges.mockRejectedValue(new UbusError('uci', 'rollback', 5));
+
+    await useStore.getState().revertApply();
+
+    expect(useStore.getState().pendingApply).toBeNull();
+    expect(useStore.getState().settingsMessage).toBe('Change reverted.');
+  });
+});
+
+describe('polling', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', new LocalStorageMock());
+  });
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  it('records traffic in MB and keeps the last 20 samples', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    for (let i = 1; i <= 25; i++) {
+      client.getNetworkStats.mockResolvedValue({ statistics: { rx_bytes: i * 1048576, tx_bytes: i * 2097152 } });
+      await useStore.getState().fetchData();
+    }
+    const history = useStore.getState().trafficHistory;
+    expect(history).toHaveLength(20);
+    expect(history[0]).toMatchObject({ rx: 6, tx: 12 });
+    expect(history[19]).toMatchObject({ rx: 25, tx: 50 });
+    // Resolved once, not on every poll.
+    expect(client.getWanDevice).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the same objects when the router reports the same data', async () => {
+    const client = makeClient();
+    client.getWifiConfig.mockImplementation(async () => structuredClone(WIFI));
+    const { useStore } = await loadStore(client);
+    await useStore.getState().fetchData();
+    const { wifiConfig } = useStore.getState();
+    await useStore.getState().fetchData();
+    expect(useStore.getState().wifiConfig).toBe(wifiConfig);
+
+    const changed = structuredClone(WIFI);
+    changed.values.guest.ssid = 'Renamed';
+    client.getWifiConfig.mockResolvedValue(changed);
+    await useStore.getState().fetchData();
+    expect(useStore.getState().wifiConfig!.guest.ssid).toBe('Renamed');
+  });
+
+  it('stops the spinner on failure as well as on success', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    client.getWifiConfig.mockRejectedValueOnce(new Error('offline'));
+    const poll = useStore.getState().fetchData();
+    expect(useStore.getState().loading).toBe(true);
+    await poll;
+    expect(useStore.getState().loading).toBe(false);
+
+    client.applyChanges.mockRejectedValueOnce(new Error('offline'));
+    await useStore.getState().toggleAdblock();
+    expect(useStore.getState().loading).toBe(false);
+  });
+
+  it.each([
+    ['192.168.1.1', '192.168.1.1', '/ubus'],
+    ['localhost', '192.168.1.1', 'http://192.168.1.1/ubus'],
+  ])('in production, a page on %s reaches router %s at %s', async (hostname, ip, url) => {
+    vi.stubEnv('PROD', true);
+    vi.stubGlobal('window', { location: { hostname } });
+    localStorage.setItem('routerIp', ip);
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    await useStore.getState().fetchData();
+    expect(client.setBaseUrl).toHaveBeenCalledWith(url);
+  });
+
+  it('connects at once with newly entered details, and remembers them', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    useStore.getState().setRouterIp('10.0.0.1', 'olga', 'hunter2');
+    expect(client.setCredentials).toHaveBeenCalledWith('olga', 'hunter2');
+    expect(client.getWifiConfig).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem('routerIp')).toBe('10.0.0.1');
+    expect(localStorage.getItem('routerUser')).toBe('olga');
+  });
+});
+
+describe('refusals', () => {
+  beforeEach(() => {
+    vi.stubGlobal('localStorage', new LocalStorageMock());
+  });
+
+  it('changes nothing when the user declines a restore', async () => {
+    const client = makeClient();
+    vi.stubGlobal('window', { confirm: vi.fn(() => false) });
+    const { useStore } = await loadStore(client);
+    await useStore.getState().fetchData();
+    useStore.getState().saveSettingsBackup();
+    await useStore.getState().restoreSettingsBackup();
+    expect(client.setWifiConfig).not.toHaveBeenCalled();
+    expect(client.applyChanges).not.toHaveBeenCalled();
+  });
+
+  it('explains a missing or corrupted snapshot', async () => {
+    const { useStore } = await loadStore(makeClient());
+    useStore.getState().saveSettingsBackup();
+    expect(useStore.getState().settingsMessage).toMatch(/Cannot save/);
+    await useStore.getState().restoreSettingsBackup();
+    expect(useStore.getState().settingsMessage).toMatch(/No saved settings/);
+    localStorage.setItem('ezwrtSettingsBackupV1', '{broken');
+    await useStore.getState().restoreSettingsBackup();
+    expect(useStore.getState().settingsMessage).toMatch(/corrupted/);
+  });
+
+  it('starts despite unreadable saved state', async () => {
+    localStorage.setItem('ezwrtSettingsBackupV1', '{broken');
+    localStorage.setItem('ezwrtPendingApplyV1', '{broken');
+    const { useStore } = await loadStore(makeClient());
+    expect(useStore.getState().pendingApply).toBeNull();
+    expect(useStore.getState().settingsBackupAt).toBeNull();
+  });
+
+  it('says so when there is no guest network or firewall section to change', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    await useStore.getState().toggleGuestWifi();
+    expect(useStore.getState().settingsMessage).toMatch(/No guest network/);
+    await useStore.getState().setFlowOffloading(true);
+    expect(useStore.getState().settingsMessage).toMatch(/No firewall defaults/);
+    expect(client.applyChanges).not.toHaveBeenCalled();
+  });
+
+  it.each(['revertApply', 'applyExpired'] as const)('forgets the countdown after %s, also across a reload', async (settle) => {
+    const { useStore } = await loadStore(makeClient());
+    await useStore.getState().toggleAdblock();
+    expect(localStorage.getItem('ezwrtPendingApplyV1')).not.toBeNull();
+    await useStore.getState()[settle]();
+    expect(localStorage.getItem('ezwrtPendingApplyV1')).toBeNull();
   });
 });

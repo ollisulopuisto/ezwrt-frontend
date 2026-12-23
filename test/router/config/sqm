@@ -1,0 +1,3 @@
+config queue 'eth1'
+	option interface 'eth1'
+	option enabled '0'

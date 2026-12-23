@@ -1,5 +1,8 @@
 const express = require('express');
 const cors = require('cors');
+const crypto = require('node:crypto');
+const fs = require('node:fs');
+const path = require('node:path');
 
 const app = express();
 app.use(cors());
@@ -7,14 +10,38 @@ app.use(express.json());
 
 const PORT = Number(process.env.PORT) || 3001;
 
-// ubus status codes (see libubus). The mock returns real failures so that
-// calls which would break on a router also break here.
+// Behaviour here is checked against the real rpcd and uhttpd: the contract tests
+// in src/services/UbusClient.integration.test.ts run against both this mock and
+// test/router/. Change one, and the other says whether a router agrees.
+
+// ubus status codes (see libubus), reported in `result`.
 const OK = 0;
+const INVALID_ARGUMENT = 2;
 const METHOD_NOT_FOUND = 3;
 const NOT_FOUND = 4;
+const NO_DATA = 5;
 const PERMISSION_DENIED = 6;
 
-const SESSION_ID = 'deadbeef1234';
+// uhttpd's own failures, reported in `error`.
+const RPC_ERRORS = {
+  parse: { code: -32700, message: 'Parse error' },
+  method: { code: -32601, message: 'Method not found' },
+  object: { code: -32000, message: 'Object not found' },
+  access: { code: -32002, message: 'Access denied' }
+};
+
+const NULL_SESSION = '0'.repeat(32);
+const CREDENTIALS = { username: 'root', password: 'admin' };
+
+// The ACL the installer writes, so the mock cannot grant more than a router.
+const installer = fs.readFileSync(path.join(__dirname, '../scripts/openwrt-install.sh'), 'utf8');
+const ACL = JSON.parse(installer.match(/<< 'EOF'\n([\s\S]*?)\nEOF/)[1]).ezwrt;
+const mayCall = (object, method) =>
+  ['read', 'write'].some((scope) => ACL[scope].ubus[object]?.includes(method));
+
+// session id -> { staged: { [config]: sections } }. rpcd keeps uncommitted uci
+// edits per session: no other session sees them, and only this one applies them.
+const sessions = new Map();
 
 let startTime = Date.now();
 
@@ -67,272 +94,198 @@ const configs = {
   }
 };
 
-// Services that reloaded since boot, so the UI can be checked against the
-// "commit alone changes nothing" behaviour of a real router.
-const reloaded = [];
-
-// uci writes land in a staging area; only commit/apply make them live, and an
-// apply with rollback restores the snapshot unless it is confirmed in time.
 const clone = (value) => JSON.parse(JSON.stringify(value));
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-let committed = clone(configs);
-let rollback = null; // { snapshot, timer }
-
-function cancelRollback() {
-  if (!rollback) return;
-  clearTimeout(rollback.timer);
-  rollback = null;
-}
-
-function restoreSnapshot(snapshot) {
-  committed = clone(snapshot);
-  Object.keys(configs).forEach((key) => delete configs[key]);
-  Object.assign(configs, clone(snapshot));
-}
-
-const isVpnUp = () => configs.network.wg0.disabled === '0';
-const isAdblockOn = () => configs.adblock.global.adb_enabled === '1';
-
+let pending = null; // { sid, snapshot, timer } while an apply is unconfirmed
+let wgUp = false;
 let anonymousCounter = 0;
 
-function uciGet(params) {
-  const { config, section, option } = params;
-  const pkg = configs[config];
-  if (!pkg) return [NOT_FOUND, {}];
+function endPending(restore) {
+  if (restore) {
+    // rpcd stages the rejected edit again in the session that applied it.
+    const session = sessions.get(pending.sid);
+    Object.keys(pending.snapshot).forEach((name) => { session.staged[name] = configs[name]; });
+    Object.assign(configs, pending.snapshot);
+  }
+  clearTimeout(pending.timer);
+  pending = null;
+}
 
-  if (section) {
-    const sec = pkg[section];
-    if (!sec) return [NOT_FOUND, {}];
-    if (option) {
-      return sec[option] === undefined ? [NOT_FOUND, {}] : [OK, { value: sec[option] }];
+/** Sections of a config as `session` sees them: its own edits over the live ones. */
+const view = (session, config) => session.staged[config] || configs[config];
+
+const describe = (name, section) => ({
+  '.anonymous': /^cfg/.test(name), '.name': name, ...section
+});
+
+const uci = {
+  get(session, { config, section, option }) {
+    const pkg = view(session, config);
+    if (!pkg) return [NOT_FOUND];
+    if (!section) {
+      return [OK, { values: Object.fromEntries(Object.entries(pkg).map(([n, s]) => [n, describe(n, s)])) }];
     }
-    return [OK, { values: sec }];
-  }
-  return [OK, { values: pkg }];
-}
+    // rpcd reports a missing section or option as success without a payload.
+    if (!pkg[section]) return [OK];
+    if (!option) return [OK, { values: describe(section, pkg[section]) }];
+    return pkg[section][option] === undefined ? [OK] : [OK, { value: pkg[section][option] }];
+  },
 
-function uciSet(params) {
-  const { config, section, values } = params;
-  const pkg = configs[config];
-  if (!pkg) return [NOT_FOUND, {}];
-  // The important part: setting options on a section that does not exist fails.
-  if (!section || !pkg[section]) return [NOT_FOUND, {}];
-  Object.assign(pkg[section], values || {});
-  return [OK, {}];
-}
+  // set only edits sections that exist; creating one takes add.
+  set(session, { config, section, values }) {
+    if (!section || !values) return [INVALID_ARGUMENT];
+    if (!view(session, config)?.[section]) return [NOT_FOUND];
+    session.staged[config] ??= clone(configs[config]);
+    Object.assign(session.staged[config][section], values);
+    return [OK];
+  },
 
-function uciDelete(params) {
-  const { config, section, option } = params;
-  const pkg = configs[config];
-  if (!pkg) return [NOT_FOUND, {}];
-  if (!section || !pkg[section]) return [NOT_FOUND, {}];
+  add(session, { config, type, name, values }) {
+    if (!type) return [INVALID_ARGUMENT];
+    if (!configs[config]) return [NOT_FOUND];
+    const section = name || `cfg${String(++anonymousCounter).padStart(6, '0')}`;
+    session.staged[config] ??= clone(configs[config]);
+    session.staged[config][section] = { '.type': type, ...(values || {}) };
+    return [OK, { section }];
+  },
 
-  if (option) {
-    if (pkg[section][option] === undefined) return [NOT_FOUND, {}];
-    delete pkg[section][option];
-  } else {
-    delete pkg[section];
-  }
-  return [OK, {}];
-}
+  delete(session, { config, section, option }) {
+    if (!view(session, config)?.[section]) return [NOT_FOUND];
+    session.staged[config] ??= clone(configs[config]);
+    if (option) delete session.staged[config][section][option];
+    else delete session.staged[config][section];
+    return [OK];
+  },
 
-// Staged-but-uncommitted edits, in roughly the shape rpcd reports them.
-function uciChanges(params) {
-  const wanted = params.config ? [params.config] : Object.keys(configs);
-  const changes = {};
-
-  wanted.forEach((name) => {
-    const staged = configs[name] || {};
-    const live = committed[name] || {};
-    const entries = [];
-
+  changes(session, { config }) {
+    const staged = session.staged[config] || {};
+    const live = configs[config] || {};
+    const changes = [];
     Object.entries(staged).forEach(([section, values]) => {
+      if (!live[section]) changes.push(['add', section, values['.type']]);
       Object.entries(values).forEach(([option, value]) => {
-        if (option.startsWith('.')) return;
-        if (live[section]?.[option] !== value) entries.push(['set', section, option, value]);
+        if (!option.startsWith('.') && live[section]?.[option] !== value) changes.push(['set', section, option, value]);
       });
     });
     Object.keys(live).forEach((section) => {
-      if (!staged[section]) entries.push(['delete', section]);
+      if (session.staged[config] && !staged[section]) changes.push(['remove', section]);
     });
+    return [OK, { changes }];
+  },
 
-    if (entries.length) changes[name] = entries;
-  });
+  commit(session, { config }) {
+    if (!configs[config]) return [NOT_FOUND];
+    configs[config] = view(session, config);
+    delete session.staged[config];
+    return [OK];
+  },
 
-  return [OK, { changes }];
+  apply(session, { rollback, timeout }, sid) {
+    if (pending) return rollback ? [PERMISSION_DENIED] : [OK];
+    const changed = Object.keys(session.staged).filter((name) => !same(session.staged[name], configs[name]));
+    if (!changed.length) return [NO_DATA];
+    if (rollback) {
+      const snapshot = Object.fromEntries(changed.map((name) => [name, configs[name]]));
+      const timer = setTimeout(() => endPending(true), (timeout || 30) * 1000);
+      timer.unref();
+      pending = { sid, snapshot, timer };
+    }
+    changed.forEach((name) => { configs[name] = session.staged[name]; });
+    session.staged = {};
+    return [OK];
+  },
+
+  // Both are refused to every session but the one that applied.
+  confirm: (session, args, sid) => settle(sid, false),
+  rollback: (session, args, sid) => settle(sid, true)
+};
+
+function settle(sid, restore) {
+  if (!pending) return [NO_DATA];
+  if (pending.sid !== sid) return [PERMISSION_DENIED];
+  endPending(restore);
+  return [OK];
 }
 
-function uciAdd(params) {
-  const { config, type, name, values } = params;
-  const pkg = configs[config];
-  if (!pkg) return [NOT_FOUND, {}];
-  if (!type) return [NOT_FOUND, {}];
+const uptimeSeconds = () => Math.floor((Date.now() - startTime) / 1000);
 
-  const section = name || `cfg${(++anonymousCounter).toString().padStart(6, '0')}`;
-  pkg[section] = { '.type': type, ...(values || {}) };
-  return [OK, { section }];
+const services = {
+  uci: Object.fromEntries(Object.entries(uci).map(([method, run]) => [method, (args, session, sid) => {
+    const scope = ['get', 'changes'].includes(method) ? 'read' : 'write';
+    if (args.config && !ACL[scope].uci.includes(args.config)) return [PERMISSION_DENIED];
+    if (!args.config && !['apply', 'confirm', 'rollback'].includes(method)) return [INVALID_ARGUMENT];
+    return run(session, args, sid);
+  }])),
+  service: { list: () => [OK, {}], event: () => [OK] },
+  'network.interface': {
+    status({ interface: name }) {
+      if (name === 'wan') return [OK, { up: true, device: 'eth1', l3_device: 'eth1', uptime: uptimeSeconds() }];
+      if (name !== 'wg0') return [NOT_FOUND];
+      return [OK, wgUp
+        ? { up: true, l3_device: 'wg0', uptime: 3600, 'ipv4-address': [{ address: '10.0.0.2', mask: 32 }] }
+        : { up: false, pending: false, available: true }];
+    },
+    up({ interface: name }) { if (name === 'wg0') wgUp = true; return [OK]; },
+    down({ interface: name }) { if (name === 'wg0') wgUp = false; return [OK]; }
+  },
+  'network.device': {
+    // Only the real WAN device reports stats, so a hardcoded guess fails here.
+    status: ({ name }) => name !== 'eth1' ? [NOT_FOUND] : [OK, { up: true, statistics: {
+      rx_bytes: 1024 * 1024 * 50 + uptimeSeconds() * 50000,
+      tx_bytes: 1024 * 1024 * 10 + uptimeSeconds() * 15000
+    } }]
+  },
+  system: {
+    info: () => [OK, { uptime: uptimeSeconds(), load: [7864, 5242, 3276] }],
+    reboot() { startTime = Date.now(); return [OK]; }
+  },
+  // odhcpd: bare hex MACs, and the IP is called `address`.
+  dhcp: {
+    ipv4leases: () => [OK, { interface: { 'br-lan': { leases: [
+      { mac: '001122334455', hostname: 'Dads-iPhone', address: '192.168.1.121', valid: 3600 },
+      { mac: 'aabbccddeeff', hostname: '', address: '192.168.1.142', valid: 3600 },
+      { mac: '112233445566', hostname: 'Kids-PlayStation', address: '192.168.1.189', valid: 3600 }
+    ] } } }]
+  }
+};
+
+function login({ username, password }) {
+  if (username !== CREDENTIALS.username || password !== CREDENTIALS.password) return [PERMISSION_DENIED];
+  // As rpcd does: while an apply is unconfirmed, a login gets that session back,
+  // which is how a reloaded page can still confirm.
+  if (pending) return [OK, { ubus_rpc_session: pending.sid, timeout: 300, expires: 300 }];
+  const sid = crypto.randomBytes(16).toString('hex');
+  sessions.set(sid, { staged: {} });
+  return [OK, { ubus_rpc_session: sid, timeout: 300, expires: 300 }];
 }
 
 app.post('/ubus', (req, res) => {
-  const { method, params = {}, id } = req.body || {};
-  if (typeof method !== 'string') {
-    return res.json({ jsonrpc: '2.0', id, result: [METHOD_NOT_FOUND, {}] });
-  }
+  const { jsonrpc, method, params, id } = req.body || {};
+  const fail = (error) => res.json({ jsonrpc: '2.0', id: id ?? null, error });
+  if (jsonrpc !== '2.0' || typeof method !== 'string') return fail(RPC_ERRORS.parse);
+  // uhttpd also has `list`; the app never uses it.
+  if (method !== 'call') return fail(RPC_ERRORS.method);
 
-  const separator = method.lastIndexOf('.');
-  const object = method.slice(0, separator);
-  const action = method.slice(separator + 1);
+  const [sid, object, action, args] = Array.isArray(params) ? params : [];
+  if (![sid, object, action].every((part) => typeof part === 'string') || !args || typeof args !== 'object') {
+    return fail(RPC_ERRORS.parse);
+  }
 
   // Never log credentials, even here: dev terminals end up in screenshots.
-  const loggable = method === 'session.login' ? { username: params.username, password: '***' } : params;
-  // The externally-controlled `method` is passed as a separate argument,
-  // never interpolated into the format string (CodeQL: js/tainted-format-string).
-  console.log('[ubus]', method, loggable);
+  // Names from the request are separate arguments, never part of the format
+  // string (CodeQL: js/tainted-format-string).
+  console.log('[ubus]', object, action, object === 'session' ? '***' : args);
 
-  // Everything except the login itself requires a session, like rpcd.
-  if (method !== 'session.login' && params.ubus_rpc_session !== SESSION_ID) {
-    console.warn('[ubus]', method, 'rejected: missing or stale session');
-    return res.json({ jsonrpc: '2.0', id, result: [PERMISSION_DENIED, {}] });
-  }
+  const reply = (result) => res.json({ jsonrpc: '2.0', id, result });
+  if (object === 'session' && action === 'login') return reply(login(args));
+  if (!Object.hasOwn(services, object)) return fail(RPC_ERRORS.object);
 
-  let result = null;
-
-  if (method === 'session.login') {
-    result = [OK, { ubus_rpc_session: SESSION_ID, timeout: 300, expires: 300 }];
-  } else if (object === 'uci') {
-    // Mirrors the installer's ACL: reads and writes are granted per config,
-    // and `network` is deliberately write-only — /etc/config/network holds
-    // WireGuard private keys the app never needs to read. Enforcing it here
-    // proves no code path depends on reading it. (Whether rpcd honours a
-    // write-without-read grant is a hardware question; verify-on-router.sh
-    // carries the check.)
-    const ACL_READ = ['wireless', 'adblock', 'firewall', 'dhcp', 'sqm'];
-    const ACL_WRITE = ['wireless', 'adblock', 'network', 'firewall'];
-    const denied =
-      ((action === 'get' || action === 'changes') && params.config && !ACL_READ.includes(params.config)) ||
-      (['set', 'add', 'delete', 'commit'].includes(action) && params.config && !ACL_WRITE.includes(params.config));
-    if (denied) result = [PERMISSION_DENIED, {}];
-    else if (action === 'get') result = uciGet(params);
-    else if (action === 'set') result = uciSet(params);
-    else if (action === 'add') result = uciAdd(params);
-    else if (action === 'delete') result = uciDelete(params);
-    else if (action === 'changes') result = uciChanges(params);
-    else if (action === 'commit') {
-      if (!configs[params.config]) {
-        result = [NOT_FOUND, {}];
-      } else {
-        committed[params.config] = clone(configs[params.config]);
-        result = [OK, {}];
-      }
-    } else if (action === 'apply') {
-      // rollback:true snapshots the live config and arms a revert timer, the
-      // way rpcd does for LuCI's "apply unchecked/checked" flow.
-      if (params.rollback) {
-        cancelRollback();
-        const snapshot = clone(committed);
-        const timeout = Number(params.timeout) || 90;
-        const timer = setTimeout(() => {
-          console.log('[ubus] apply not confirmed, rolling back');
-          restoreSnapshot(snapshot);
-          Object.keys(snapshot).forEach((pkg) => reloaded.push({ package: pkg, at: Date.now() }));
-          rollback = null;
-        }, timeout * 1000);
-        if (typeof timer.unref === 'function') timer.unref();
-        rollback = { snapshot, timer };
-      }
-      committed = clone(configs);
-      Object.keys(configs).forEach((pkg) => reloaded.push({ package: pkg, at: Date.now() }));
-      result = [OK, {}];
-    } else if (action === 'confirm') {
-      if (!rollback) {
-        result = [NOT_FOUND, {}];
-      } else {
-        console.log('[ubus] apply confirmed');
-        cancelRollback();
-        result = [OK, {}];
-      }
-    } else if (action === 'rollback') {
-      if (!rollback) {
-        result = [NOT_FOUND, {}];
-      } else {
-        console.log('[ubus] apply rolled back on request');
-        restoreSnapshot(rollback.snapshot);
-        cancelRollback();
-        result = [OK, {}];
-      }
-    } else result = [METHOD_NOT_FOUND, {}];
-  } else if (object === 'service' && action === 'event') {
-    const pkg = params?.data?.package;
-    console.log('[ubus] reload triggered for', pkg);
-    reloaded.push({ package: pkg, at: Date.now() });
-    result = [OK, {}];
-  } else if (object === 'service' && action === 'list') {
-    result = [OK, { adblock: { instances: { instance1: { running: isAdblockOn() } } } }];
-  } else if (object === 'network.interface' && action === 'status') {
-    if (params.interface === 'wg0') {
-      result = [OK, {
-        up: isVpnUp(),
-        pending: false,
-        available: true,
-        device: 'wg0',
-        l3_device: 'wg0',
-        uptime: isVpnUp() ? 3600 : 0,
-        'ipv4-address': isVpnUp() ? [{ address: '10.0.0.2', mask: 32 }] : []
-      }];
-    } else if (params.interface === 'wan') {
-      result = [OK, { up: true, device: 'eth1', l3_device: 'eth1', uptime: uptimeSeconds() }];
-    } else {
-      result = [NOT_FOUND, {}];
-    }
-  } else if (object === 'network.interface' && (action === 'up' || action === 'down')) {
-    result = [OK, {}];
-  } else if (object === 'network.device' && action === 'status') {
-    // Only the real WAN device reports stats, so a hardcoded guess fails here.
-    if (params.name !== 'eth1') {
-      result = [NOT_FOUND, {}];
-    } else {
-      const uptime = uptimeSeconds();
-      result = [OK, {
-        up: true,
-        statistics: {
-          rx_bytes: 1024 * 1024 * 50 + (uptime * 50000),
-          tx_bytes: 1024 * 1024 * 10 + (uptime * 15000)
-        }
-      }];
-    }
-  } else if (object === 'system' && action === 'info') {
-    result = [OK, {
-      uptime: uptimeSeconds(),
-      localtime: Math.floor(Date.now() / 1000),
-      load: [0.12, 0.08, 0.05],
-      memory: { total: 128 * 1024 * 1024, free: 64 * 1024 * 1024, shared: 0, buffered: 8 * 1024 * 1024 }
-    }];
-  } else if (object === 'system' && action === 'reboot') {
-    startTime = Date.now(); // Simulate reboot by resetting start time
-    result = [OK, {}];
-  } else if (object === 'dhcp' && action === 'ipv4leases') {
-    result = [OK, {
-      device: {
-        'eth1': {
-          leases: [
-            { ip: '192.168.1.121', mac: '00:11:22:33:44:55', hostname: 'Dads-iPhone' },
-            { ip: '192.168.1.142', mac: 'AA:BB:CC:DD:EE:FF', hostname: 'Moms-MacBook' },
-            { ip: '192.168.1.189', mac: '11:22:33:44:55:66', hostname: 'Kids-PlayStation' }
-          ]
-        }
-      }
-    }];
-  } else {
-    console.warn('[ubus]', 'Unhandled method:', method);
-    result = [METHOD_NOT_FOUND, {}];
-  }
-
-  res.json({ jsonrpc: '2.0', id, result });
+  const session = sid === NULL_SESSION ? undefined : sessions.get(sid);
+  if (!session || !mayCall(object, action)) return fail(RPC_ERRORS.access);
+  const handler = Object.hasOwn(services[object], action) ? services[object][action] : null;
+  return reply(handler ? handler(args, session, sid) : [METHOD_NOT_FOUND]);
 });
-
-function uptimeSeconds() {
-  return Math.floor((Date.now() - startTime) / 1000);
-}
 
 // Loopback by default: this thing accepts config writes with fixed fake
 // credentials and wide-open CORS, so it has no business being reachable from

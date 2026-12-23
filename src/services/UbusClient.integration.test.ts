@@ -1,228 +1,319 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { dirname, resolve } from 'node:path';
-
-import { ubusClient } from './UbusClient';
 
 /**
- * Drives the real client against the real mock server. Unit tests assert what
- * the client sends; this asserts the router-shaped end of it — that sections
- * get created, that toggles survive a round trip, and that a reload is fired.
+ * The contract between the client and a router.
+ *
+ * Runs against the mock server by default. With ROUTER_URL set it runs, same
+ * assertions, against the real rpcd and uhttpd from test/router/. A mock that
+ * was written to agree with the client proves nothing by itself: it once let a
+ * client that could not log in to any router pass every test.
  */
 
 const PORT = 3199;
-const here = dirname(fileURLToPath(import.meta.url));
-const serverPath = resolve(here, '../../mock-server/index.cjs');
+const EXTERNAL = process.env.ROUTER_URL;
+const URL = EXTERNAL ?? `http://127.0.0.1:${PORT}/ubus`;
+const NULL_SESSION = '0'.repeat(32);
+const MAC = '00:11:22:33:44:55';
 
-let server: ChildProcess;
+let server: ChildProcess | undefined;
 
-const waitForServer = async () => {
-  for (let attempt = 0; attempt < 50; attempt++) {
-    try {
-      const res = await fetch(`http://127.0.0.1:${PORT}/ubus`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'session.login', params: {} }),
-      });
-      if (res.ok) return;
-    } catch {
-      // not listening yet
-    }
-    await new Promise((r) => setTimeout(r, 100));
-  }
-  throw new Error('mock server did not start');
+const post = async (body: unknown) =>
+  (await fetch(URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })).json();
+
+const raw = (session: string, object: string, method: string, args: object) =>
+  post({ jsonrpc: '2.0', id: 1, method: 'call', params: [session, object, method, args] });
+
+/** A client with its own session, like a second browser or a reloaded page. */
+const connect = async (password = 'admin') => {
+  vi.resetModules();
+  const { ubusClient } = await import('./UbusClient');
+  ubusClient.setBaseUrl(URL);
+  ubusClient.setCredentials('root', password);
+  return ubusClient;
+};
+type Client = Awaited<ReturnType<typeof connect>>;
+
+const values = async (client: Client, config: string) =>
+  (await client.call<{ values: Record<string, Record<string, unknown>> }>('uci', 'get', { config })).values;
+
+const applyAndConfirm = async (client: Client) => {
+  const mode = await client.applyChanges([]);
+  if (mode === 'rollback') await client.confirmChanges();
+  return mode;
 };
 
-const uciGet = (config: string) => ubusClient.call<any>('uci', 'get', { config });
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-describe('UbusClient against the mock server', () => {
+describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})`, () => {
+  let client: Client;
+
   beforeAll(async () => {
-    server = fork(serverPath, [], {
-      env: { ...process.env, PORT: String(PORT) },
-      stdio: 'ignore',
-    });
-    await waitForServer();
-    ubusClient.setBaseUrl(`http://127.0.0.1:${PORT}/ubus`);
-    ubusClient.setCredentials('root', 'admin');
-    await ubusClient.login('root', 'admin');
+    if (!EXTERNAL) {
+      server = fork(fileURLToPath(new globalThis.URL('../../mock-server/index.cjs', import.meta.url)), [], {
+        env: { ...process.env, PORT: String(PORT) },
+        stdio: 'ignore',
+      });
+    }
+    for (let attempt = 0; ; attempt++) {
+      try {
+        await post({});
+        return;
+      } catch (err) {
+        if (attempt === 50) throw err;
+        await sleep(100);
+      }
+    }
   }, 20000);
 
   afterAll(() => {
     server?.kill();
   });
 
-  it('denies reading the network config, so WireGuard keys stay private', async () => {
-    // The mock enforces the installer's ACL: network is write-only. This
-    // proves no client code path depends on reading it.
-    await expect(uciGet('network')).rejects.toMatchObject({ code: 6 });
+  beforeEach(async () => {
+    client = await connect();
   });
 
-  it('still writes the network config under the write-only grant', async () => {
-    await ubusClient.toggleVpn(true, 'wg0');
-    await ubusClient.applyChanges(['network']);
-    await ubusClient.confirmChanges();
-    // Reading it back is exactly what the grant forbids, so not throwing on
-    // the write path is the assertion. Hardware confirmation that rpcd agrees
-    // lives in verify-on-router.sh.
-  });
+  describe('protocol', () => {
+    it('only accepts the JSON-RPC method "call"', async () => {
+      const reply = await post({
+        jsonrpc: '2.0', id: 1, method: 'session.login', params: { username: 'root', password: 'admin' },
+      });
+      expect(reply.error.code).toBe(-32601);
+      expect(reply.result).toBeUndefined();
+    });
 
-  it('writes flow_offloading into the anonymous defaults section', async () => {
-    const before: any = await uciGet('firewall');
-    const section = Object.entries(before.values).find(
-      ([, conf]: any) => conf['.type'] === 'defaults'
-    )?.[0];
-    // The mock names it the way UCI does, so this must be discovered, not guessed.
-    expect(section).toBeTruthy();
-    expect(before.values[section!].flow_offloading).toBe('0');
+    it('reports a dead session, an ungranted method and an unknown object as errors', async () => {
+      const session = await client.login('root', 'admin');
+      expect((await raw('f'.repeat(32), 'uci', 'get', { config: 'wireless' })).error.code).toBe(-32002);
+      expect((await raw(session, 'uci', 'state', {})).error.code).toBe(-32002);
+      expect((await raw(session, 'nosuch', 'get', {})).error.code).toBe(-32000);
+    });
 
-    await ubusClient.setFlowOffloading(section!, true);
-    await ubusClient.applyChanges(['firewall']);
-    await ubusClient.confirmChanges();
-
-    const after: any = await uciGet('firewall');
-    expect(after.values[section!].flow_offloading).toBe('1');
-    // The rest of the section survives a targeted write.
-    expect(after.values[section!].input).toBe('ACCEPT');
-  });
-
-  it('reverts flow_offloading when the apply is not confirmed', async () => {
-    const before: any = await uciGet('firewall');
-    const section = Object.entries(before.values).find(
-      ([, conf]: any) => conf['.type'] === 'defaults'
-    )?.[0];
-    const original = before.values[section!].flow_offloading;
-
-    await ubusClient.setFlowOffloading(section!, original !== '1');
-    await ubusClient.applyChanges(['firewall'], 1);
-    await new Promise((r) => setTimeout(r, 1400));
-
-    const after: any = await uciGet('firewall');
-    expect(after.values[section!].flow_offloading).toBe(original);
-  });
-
-  it('exposes the sqm config so shaping can be detected', async () => {
-    const sqm: any = await ubusClient.getSqmConfig();
-    const queues = Object.values(sqm.values || {}).filter(
-      (conf: any) => conf['.type'] === 'queue'
-    );
-    expect(queues.length).toBeGreaterThan(0);
-  });
-
-  it('creates a firewall section that does not exist yet', async () => {
-    const mac = '00:11:22:33:44:55';
-    await ubusClient.toggleDeviceInternet(mac, true);
-    await ubusClient.applyChanges(['firewall']);
-    await ubusClient.confirmChanges();
-
-    const firewall = await uciGet('firewall');
-    expect(firewall.values.block_001122334455).toMatchObject({
-      '.type': 'rule',
-      target: 'REJECT',
-      src_mac: mac,
-      enabled: '1',
+    it('refuses everything but login without a session', async () => {
+      expect((await raw(NULL_SESSION, 'uci', 'get', { config: 'wireless' })).error.code).toBe(-32002);
     });
   });
 
-  it('re-blocks a device after it has been unblocked', async () => {
-    const mac = '00:11:22:33:44:55';
-
-    await ubusClient.toggleDeviceInternet(mac, false);
-    await ubusClient.applyChanges(['firewall']);
-    await ubusClient.confirmChanges();
-    let firewall = await uciGet('firewall');
-    expect(firewall.values.block_001122334455.enabled).toBe('0');
-
-    await ubusClient.toggleDeviceInternet(mac, true);
-    await ubusClient.applyChanges(['firewall']);
-    await ubusClient.confirmChanges();
-    firewall = await uciGet('firewall');
-    expect(firewall.values.block_001122334455.enabled).toBe('1');
-  });
-
-  it('adds a port forward as a redirect section', async () => {
-    await ubusClient.addFirewallRule({
-      name: 'NAS',
-      src: 'wan',
-      dest: 'lan',
-      proto: 'tcp',
-      src_dport: '8080',
-      dest_ip: '192.168.1.100',
-      dest_port: '80',
+  describe('sessions', () => {
+    it('logs in with the right password and not with a wrong one', async () => {
+      await expect(client.getSystemStatus()).resolves.toHaveProperty('uptime');
+      await expect((await connect('wrong')).getSystemStatus()).rejects.toMatchObject({ name: 'LoginError' });
     });
-    await ubusClient.applyChanges(['firewall']);
-    await ubusClient.confirmChanges();
 
-    const firewall = await uciGet('firewall');
-    expect(firewall.values.ezwrt_fwd_NAS).toMatchObject({
-      '.type': 'redirect',
-      target: 'DNAT',
-      dest_ip: '192.168.1.100',
+    it('renews an expired session', async () => {
+      await client.getSystemStatus();
+      (client as unknown as { sessionId: string }).sessionId = 'f'.repeat(32);
+      await expect(client.getSystemStatus()).resolves.toHaveProperty('uptime');
+    });
+
+    it('denies reading the network config, so WireGuard keys stay private', async () => {
+      await expect(values(client, 'network')).rejects.toMatchObject({ code: 6 });
+    });
+
+    it('keeps staged edits when a read is denied', async () => {
+      await client.setWifiConfig('default_radio0', { ssid: `Staged-${Date.now()}` });
+      await expect(values(client, 'network')).rejects.toMatchObject({ code: 6 });
+      expect(await applyAndConfirm(client)).toBe('rollback');
     });
   });
 
-  it('toggles adblock through the global section', async () => {
-    await ubusClient.setAdblockEnabled(false);
-    await ubusClient.applyChanges(['adblock']);
-    await ubusClient.confirmChanges();
-    expect((await uciGet('adblock')).values.global.adb_enabled).toBe('0');
+  describe('reads', () => {
+    it('lists devices with an IP and a MAC the firewall accepts', async () => {
+      const devices = await client.getDevices();
+      expect(devices[0]).toEqual({ ip: '192.168.1.121', mac: MAC, hostname: 'Dads-iPhone' });
+      expect(devices[1]).toMatchObject({ mac: 'aa:bb:cc:dd:ee:ff', hostname: '' });
+    });
 
-    const status = await ubusClient.getAdblockStatus() as any;
-    expect(status.adblock.instances.instance1.running).toBe(false);
+    it('resolves the WAN device rather than guessing', async () => {
+      const device = await client.getWanDevice();
+      expect(device).toBe('eth1');
+      expect((await client.getNetworkStats(device!)).statistics!.rx_bytes).toBeGreaterThan(0);
+      await expect(client.getNetworkStats('wan0')).rejects.toThrow(/not found/);
+    });
 
-    await ubusClient.setAdblockEnabled(true);
-    await ubusClient.applyChanges(['adblock']);
-    await ubusClient.confirmChanges();
-    expect((await uciGet('adblock')).values.global.adb_enabled).toBe('1');
+    it('finds the anonymous firewall defaults section and the SQM queue by type', async () => {
+      const types = async (config: string) => Object.values(await values(client, config)).map((s) => s['.type']);
+      expect(await types('firewall')).toContain('defaults');
+      expect(await types('sqm')).toContain('queue');
+    });
   });
 
-  it('toggles the guest network and the VPN interface', async () => {
-    await ubusClient.toggleGuestWifi(true, 'guest');
-    await ubusClient.applyChanges(['wireless']);
-    await ubusClient.confirmChanges();
-    expect((await uciGet('wireless')).values.guest.disabled).toBe('0');
+  describe('changes', () => {
+    it('writes flow_offloading and leaves the rest of the section alone', async () => {
+      const section = Object.entries(await values(client, 'firewall')).find(([, s]) => s['.type'] === 'defaults')![0];
+      const before = (await values(client, 'firewall'))[section];
+      const enable = before.flow_offloading !== '1';
 
-    await ubusClient.toggleVpn(true, 'wg0');
-    await ubusClient.applyChanges(['network']);
-    await ubusClient.confirmChanges();
-    await ubusClient.setInterfaceUp(true, 'wg0');
-    const vpn = await ubusClient.getVpnStatus('wg0') as any;
-    expect(vpn.up).toBe(true);
+      await client.setFlowOffloading(section, enable);
+      expect(await applyAndConfirm(client)).toBe('rollback');
+
+      expect((await values(client, 'firewall'))[section]).toEqual({ ...before, flow_offloading: enable ? '1' : '0' });
+    });
+
+    it('pauses, resumes and pauses a device again', async () => {
+      const rule = async () => (await values(await connect(), 'firewall')).block_001122334455;
+      for (const block of [true, false, true]) {
+        await client.toggleDeviceInternet(MAC, block);
+        await applyAndConfirm(client);
+        expect(await rule()).toMatchObject({
+          '.type': 'rule', target: 'REJECT', src_mac: MAC, enabled: block ? '1' : '0',
+        });
+      }
+    });
+
+    it('stores a bedtime schedule', async () => {
+      await client.setDeviceSchedule(MAC, '21:00', '07:00', true);
+      await applyAndConfirm(client);
+      expect((await values(client, 'firewall')).bedtime_001122334455).toMatchObject({
+        '.type': 'rule', src_mac: MAC, start_time: '21:00', stop_time: '07:00', enabled: '1',
+      });
+    });
+
+    it('adds a port forward as a redirect section', async () => {
+      await client.addFirewallRule({
+        name: 'NAS', src: 'wan', dest: 'lan', proto: 'tcp',
+        src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80',
+      });
+      await applyAndConfirm(client);
+      expect((await values(client, 'firewall')).ezwrt_fwd_NAS).toMatchObject({
+        '.type': 'redirect', target: 'DNAT', src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80',
+      });
+    });
+
+    it('reads adblock back as it was switched', async () => {
+      for (const enabled of [false, true]) {
+        await client.setAdblockEnabled(enabled);
+        await applyAndConfirm(client);
+        expect(await (await connect()).getAdblockEnabled()).toBe(enabled);
+      }
+    });
+
+    it('toggles the guest network', async () => {
+      for (const enabled of [true, false]) {
+        await client.toggleGuestWifi(enabled, 'guest');
+        await applyAndConfirm(client);
+        expect((await values(client, 'wireless')).guest.disabled).toBe(enabled ? '0' : '1');
+      }
+    });
+
+    it('switches the VPN although it may not read the network config', async () => {
+      await client.toggleVpn(true, 'wg0');
+      expect(await applyAndConfirm(client)).toBe('rollback');
+      await client.setInterfaceUp(true, 'wg0');
+      expect(await client.getVpnStatus('wg0')).toMatchObject({ up: true });
+
+      await client.toggleVpn(false, 'wg0');
+      expect(await applyAndConfirm(client)).toBe('rollback');
+      await client.setInterfaceUp(false, 'wg0');
+      expect(await client.getVpnStatus('wg0')).toMatchObject({ up: false });
+    });
+
+    it('says so when there is nothing to change', async () => {
+      const { ssid } = (await values(client, 'wireless')).guest as { ssid: string };
+      await client.setWifiConfig('guest', { ssid });
+      expect(await applyAndConfirm(client)).toBe('unchanged');
+    });
+
+    it('fails when the staged edits were lost with their session', async () => {
+      await client.setWifiConfig('guest', { ssid: `Lost-${Date.now()}` });
+      (client as unknown as { sessionId: string }).sessionId = 'f'.repeat(32);
+      await expect(client.applyChanges(['wireless'])).rejects.toMatchObject({ code: 5 });
+    });
+
+    it('does not carry a discarded edit into the next change', async () => {
+      const before = (await values(client, 'wireless')).guest.ssid;
+      await client.setWifiConfig('guest', { ssid: 'Discarded' });
+      client.discardStaged();
+      await client.setWifiConfig('default_radio1', { ssid: `Kept-${Date.now()}` });
+      await applyAndConfirm(client);
+      expect((await values(client, 'wireless')).guest.ssid).toBe(before);
+    });
   });
 
-  it('reverts an unconfirmed change when the timer runs out', async () => {
-    const before = (await uciGet('wireless')).values.default_radio0.ssid;
+  describe('safe apply', () => {
+    const ssid = async () => (await values(await connect(), 'wireless')).default_radio0.ssid;
 
-    await ubusClient.setWifiConfig('default_radio0', { ssid: 'Locked-Me-Out' });
-    await ubusClient.applyChanges(['wireless'], 1);
+    it('reverts an unconfirmed change when the timer runs out', async () => {
+      const before = await ssid();
+      await client.setWifiConfig('default_radio0', { ssid: 'Locked-Me-Out' });
+      expect(await client.applyChanges(['wireless'], 1)).toBe('rollback');
+      expect(await ssid()).toBe('Locked-Me-Out');
 
-    // Applied and live, but not yet confirmed.
-    expect((await uciGet('wireless')).values.default_radio0.ssid).toBe('Locked-Me-Out');
+      await sleep(1500);
 
-    await new Promise((resolve) => setTimeout(resolve, 1500));
+      expect(await ssid()).toBe(before);
+      // Too late to confirm, and the router says so.
+      await expect(client.confirmChanges()).rejects.toMatchObject({ code: 5 });
+    });
 
-    // Nobody confirmed, so the router put the previous config back.
-    expect((await uciGet('wireless')).values.default_radio0.ssid).toBe(before);
+    it('lets a reloaded page confirm', async () => {
+      const wanted = `Deliberate-${Date.now()}`;
+      await client.setWifiConfig('default_radio0', { ssid: wanted });
+      await client.applyChanges(['wireless'], 2);
+
+      await (await connect()).confirmChanges();
+
+      await sleep(2500);
+      expect(await ssid()).toBe(wanted);
+    });
+
+    it('undoes a change at once, also from a reloaded page', async () => {
+      const before = await ssid();
+      await client.setWifiConfig('default_radio0', { ssid: 'Regretted' });
+      await client.applyChanges(['wireless']);
+      expect(await ssid()).toBe('Regretted');
+
+      await (await connect()).rollbackChanges();
+      expect(await ssid()).toBe(before);
+    });
+
+    it.each(['undo', 'timeout'])('does not bring a rejected edit back after %s', async (how) => {
+      const before = await ssid();
+      const live = async () => (await values(client, 'wireless')).default_radio0.ssid;
+      await client.setWifiConfig('default_radio0', { ssid: 'Rejected' });
+      await client.applyChanges(['wireless'], 1);
+      if (how === 'undo') await client.rollbackChanges();
+      else await sleep(1500);
+
+      // The trap: rpcd has staged the edit again in this session.
+      expect(await live()).toBe('Rejected');
+
+      client.discardStaged();
+      expect(await live()).toBe(before);
+      await client.setWifiConfig('default_radio1', { ssid: `Unrelated-${Date.now()}` });
+      await applyAndConfirm(client);
+      expect(await ssid()).toBe(before);
+    });
+
+    it('does not let another open session confirm or apply over it', async () => {
+      const other = await connect();
+      await other.setWifiConfig('default_radio0', { ssid: 'Second' });
+
+      await client.setWifiConfig('default_radio0', { ssid: `First-${Date.now()}` });
+      await client.applyChanges(['wireless']);
+
+      await expect(other.confirmChanges()).rejects.toMatchObject({ code: 6 });
+      await expect(other.applyChanges(['wireless'])).rejects.toMatchObject({ code: 6 });
+      await client.rollbackChanges();
+    });
   });
 
-  it('keeps a change that is confirmed in time', async () => {
-    await ubusClient.setWifiConfig('default_radio0', { ssid: 'Deliberate' });
-    await ubusClient.applyChanges(['wireless'], 1);
-    await ubusClient.confirmChanges();
-
-    await new Promise((resolve) => setTimeout(resolve, 1500));
-
-    expect((await uciGet('wireless')).values.default_radio0.ssid).toBe('Deliberate');
-  });
-
-  it('resolves the WAN device rather than guessing', async () => {
-    const device = await ubusClient.getWanDevice();
-    expect(device).toBe('eth1');
-
-    const stats = await ubusClient.getNetworkStats(device!) as any;
-    expect(stats.statistics.rx_bytes).toBeGreaterThan(0);
-
-    // The old hardcoded guess is rejected by the mock, as it would be by a router.
-    await expect(ubusClient.getNetworkStats('wan0')).rejects.toThrow(/not found/);
+  it('answers a cross-origin preflight, as the phone app needs', async () => {
+    const res = await fetch(URL, {
+      method: 'OPTIONS',
+      headers: {
+        Origin: 'http://localhost',
+        'Access-Control-Request-Method': 'POST',
+        'Access-Control-Request-Headers': 'content-type',
+      },
+    });
+    expect(['*', 'http://localhost']).toContain(res.headers.get('access-control-allow-origin'));
+    expect(res.headers.get('access-control-allow-headers')).toMatch(/content-type/i);
   });
 });

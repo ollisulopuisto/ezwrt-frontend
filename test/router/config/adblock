@@ -1,0 +1,2 @@
+config adblock 'global'
+	option adb_enabled '1'
