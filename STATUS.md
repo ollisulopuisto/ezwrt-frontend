@@ -60,6 +60,15 @@ their own; they do now.
 OPEN: no physical router yet. The device list may be empty where dnsmasq serves
 IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
 
+## Pause and bedtime - 2026-12-24
+
+- Pausing a device only stopped new connections. A running video or game went on at full speed, also after a bedtime began, because fw4 accepts established connections before it reaches our REJECT rule.
+- A second rule (`cut_…`, target `NOTRACK`) now makes the firewall treat the device's packets as unknown, so they are rejected too. It needs nothing installed on the router.
+- Tested by hand with the ruleset real fw4 generates, on a Linux router with two phones and live TCP and UDP streams: both streams stop at once, also when a bedtime starts mid-stream. The other phone and the router's own page are unaffected, and resuming works. Not in CI; there only the rules we write are checked.
+- A device paused by an older version keeps the old behaviour until it is paused again.
+- OPEN: with Fast Forwarding on, a bedtime may not stop a running stream, because nothing reloads the firewall at that moment. The kernel used for the test has no flow offloading. A manual pause reloads the firewall, which clears the offloaded connections.
+- OPEN: pause covers the `lan` zone only, not a device on a guest network.
+
 ## iOS connection - 2026-12-24
 
 - CI logs in to the mock router from the iOS app in a simulator, by IP address and as `openwrt.lan`.

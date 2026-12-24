@@ -157,12 +157,13 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
     });
 
     it('pauses, resumes and pauses a device again', async () => {
-      const rule = async () => (await values(await connect(), 'firewall')).block_001122334455;
       for (const block of [true, false, true]) {
         await client.toggleDeviceInternet(MAC, block);
         await applyAndConfirm(client);
-        expect(await rule()).toMatchObject({
-          '.type': 'rule', target: 'REJECT', src_mac: MAC, enabled: block ? '1' : '0',
+        const rule = { '.type': 'rule', src_mac: MAC, enabled: block ? '1' : '0' };
+        expect(await values(await connect(), 'firewall')).toMatchObject({
+          block_001122334455: { ...rule, target: 'REJECT' },
+          cut_block_001122334455: { ...rule, target: 'NOTRACK' },
         });
       }
     });

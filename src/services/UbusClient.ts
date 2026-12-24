@@ -446,25 +446,38 @@ class UbusClient {
     });
   }
 
+  /**
+   * Block a device's internet with two firewall rules. fw4 accepts packets of
+   * established connections before it looks at any REJECT rule, so that rule
+   * alone only stops new ones and a running video plays on. NOTRACK takes the
+   * device's packets out of connection tracking, so they reach the REJECT too.
+   * It also works for a bedtime, which starts without a firewall reload.
+   */
+  private async blockDevice(section: string, mac: string, name: string, times: object = {}) {
+    // enabled must be re-asserted: unblocking leaves enabled='0' behind.
+    const rule = { src: 'lan', src_mac: mac, proto: 'all', ...times, enabled: '1' };
+    await this.uciUpsert('firewall', section, 'rule', { ...rule, dest: 'wan', target: 'REJECT', name });
+    await this.uciUpsert('firewall', `cut_${section}`, 'rule', {
+      ...rule, target: 'NOTRACK', name: `${name} (running connections)`,
+    });
+  }
+
+  private async unblockDevice(section: string) {
+    await this.uciUpsert('firewall', section, 'rule', { enabled: '0' });
+    try {
+      await this.stage('set', { config: 'firewall', section: `cut_${section}`, values: { enabled: '0' } });
+    } catch (err) {
+      // Blocked by a version that did not write this rule yet.
+      if (!(err instanceof UbusError && err.code === UBUS_STATUS_NOT_FOUND)) throw err;
+    }
+  }
+
   async toggleDeviceInternet(mac: string, block: boolean) {
     if (!isValidMacAddress(mac)) {
       throw new Error(`Invalid MAC address: "${mac}"`);
     }
     const section = `block_${mac.replace(/:/g, '')}`;
-    if (block) {
-      await this.uciUpsert('firewall', section, 'rule', {
-        src: 'lan',
-        dest: 'wan',
-        src_mac: mac,
-        proto: 'all',
-        target: 'REJECT',
-        name: `Block ${mac}`,
-        // Must be re-asserted: unblocking leaves enabled='0' behind.
-        enabled: '1',
-      });
-    } else {
-      await this.uciUpsert('firewall', section, 'rule', { enabled: '0' });
-    }
+    await (block ? this.blockDevice(section, mac, `Block ${mac}`) : this.unblockDevice(section));
   }
 
   async setDeviceSchedule(mac: string, startTime: string, stopTime: string, enabled: boolean) {
@@ -475,21 +488,9 @@ class UbusClient {
       throw new Error(`Invalid bedtime schedule time format: starts "${startTime}", stops "${stopTime}" (must be HH:MM)`);
     }
     const section = `bedtime_${mac.replace(/:/g, '')}`;
-    if (enabled) {
-      await this.uciUpsert('firewall', section, 'rule', {
-        src: 'lan',
-        dest: 'wan',
-        src_mac: mac,
-        proto: 'all',
-        start_time: startTime,
-        stop_time: stopTime,
-        target: 'REJECT',
-        name: `Bedtime ${mac}`,
-        enabled: '1',
-      });
-    } else {
-      await this.uciUpsert('firewall', section, 'rule', { enabled: '0' });
-    }
+    await (enabled
+      ? this.blockDevice(section, mac, `Bedtime ${mac}`, { start_time: startTime, stop_time: stopTime })
+      : this.unblockDevice(section));
   }
 
   async toggleGuestWifi(enabled: boolean, section: string = 'guest') {

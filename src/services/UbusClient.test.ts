@@ -179,28 +179,59 @@ describe('UbusClient', () => {
 
   it('should create the section with uci.add when it does not exist yet', async () => {
     const client = await loadClient();
-    // set -> not found, add -> ok
-    queue(LOGIN_OK, [NOT_FOUND, {}], [OK, { section: 'block_001122334455' }]);
+    // set -> not found, add -> ok, for each of the two rules
+    queue(LOGIN_OK, [NOT_FOUND], [OK, {}], [NOT_FOUND], [OK, {}]);
 
     await client.toggleDeviceInternet('00:11:22:33:44:55', true);
 
-    const [, set, add] = requests();
+    const [, set, add, setCut, addCut] = requests();
     expect(set.method).toBe('uci.set');
     expect(add.method).toBe('uci.add');
     expect(add.params.type).toBe('rule');
     expect(add.params.name).toBe('block_001122334455');
     expect(add.params.values.target).toBe('REJECT');
+    expect(setCut.method).toBe('uci.set');
+    expect(addCut.params).toMatchObject({ type: 'rule', name: 'cut_block_001122334455' });
+  });
+
+  it('should also cut running connections, for the same device and times', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK], [OK]);
+
+    await client.setDeviceSchedule('00:11:22:33:44:55', '21:00', '07:00', true);
+
+    const [, reject, cut] = requests().map((body) => body.params.values);
+    const shared = {
+      src: 'lan', src_mac: '00:11:22:33:44:55', proto: 'all',
+      start_time: '21:00', stop_time: '07:00', enabled: '1',
+    };
+    expect(reject).toEqual({ ...shared, dest: 'wan', target: 'REJECT', name: 'Bedtime 00:11:22:33:44:55' });
+    // Without this rule a running stream survives the pause (tested on fw4).
+    expect(cut).toEqual({
+      ...shared, target: 'NOTRACK', name: 'Bedtime 00:11:22:33:44:55 (running connections)',
+    });
+  });
+
+  it('should resume a device that was paused before the second rule existed', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK], [NOT_FOUND]);
+
+    await client.toggleDeviceInternet('00:11:22:33:44:55', false);
+
+    // No uci.add: that would leave a stray, incomplete rule behind.
+    expect(requests().map((body) => body.method)).toEqual(['session.login', 'uci.set', 'uci.set']);
   });
 
   it('should re-enable the block rule when pausing a device again', async () => {
     const client = await loadClient();
-    queue(LOGIN_OK, [OK, {}]);
+    queue(LOGIN_OK, [OK, {}], [OK, {}]);
 
-    // The section already exists and was left disabled by a previous unpause.
+    // The sections already exist and were left disabled by a previous unpause.
     await client.toggleDeviceInternet('00:11:22:33:44:55', true);
 
-    const [, set] = requests();
+    const [, set, setCut] = requests();
     expect(set.params.values.enabled).toBe('1');
+    expect(setCut.params.values.enabled).toBe('1');
   });
 
   it('should stage changes without committing them', async () => {
