@@ -38,7 +38,64 @@ jobs:
     - run: npx cap sync android
     - name: Build debug and minified release
       working-directory: android
-      run: ./gradlew assembleDebug assembleRelease testDebugUnitTest
+      run: ./gradlew assembleDebug assembleRelease
+
+  # Logs in to the mock router from the app itself. Android 17 is the first
+  # version to ask before an app may use the local network.
+  android-emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        api: ['34', '37']
+    steps:
+    - uses: actions/checkout@v7
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 24.x
+        cache: 'npm'
+    - uses: actions/setup-java@v5
+      with:
+        distribution: temurin
+        java-version: 21
+        cache: gradle
+    - run: npm ci
+    - run: npm run build
+    - run: npx cap sync android
+    - name: Start the emulator
+      run: |
+        sudo chmod 666 /dev/kvm
+        BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
+        # avdmanager and the emulator disagree on the default.
+        export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+        mkdir -p "$ANDROID_AVD_HOME"
+        # Newer images carry a minor version (android-37.0) or a page size.
+        IMAGE=$("$BIN/sdkmanager" --list 2>/dev/null \
+          | grep -oE 'system-images;android-${{ matrix.api }}(\.0)?;google_apis(_ps16k)?;x86_64' | sort -u | head -1)
+        echo "Image: $IMAGE"
+        test -n "$IMAGE"
+        (yes || true) | "$BIN/sdkmanager" emulator platform-tools "$IMAGE" >/dev/null
+        echo no | "$BIN/avdmanager" create avd -n test -k "$IMAGE" -d pixel_6
+        nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim \
+          -no-snapshot -gpu swiftshader_indirect >emulator.log 2>&1 &
+        EMULATOR=$!
+        for _ in $(seq 150); do
+          kill -0 $EMULATOR || break
+          BOOTED=$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null || true)
+          [ "$BOOTED" = 1 ] && exit 0
+          sleep 2
+        done
+        tail -50 emulator.log
+        exit 1
+    - name: Log in from the app
+      run: |
+        node mock-server/index.cjs >mock.log 2>&1 &
+        (cd android && ./gradlew :app:connectedDebugAndroidTest) || {
+          echo "--- requests the mock router saw:"; cat mock.log
+          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'chromium|Capacitor|ConnectTest' | tail -40
+          exit 1
+        }
 
   ios:
     runs-on: macos-26
