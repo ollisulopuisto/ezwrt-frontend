@@ -27,6 +27,10 @@ public class ConnectTest {
 
     @Test
     public void connectsToAnHttpRouter() throws Exception {
+        // A locked screen would cover the app, and take the swipes below.
+        device.wakeUp();
+        device.executeShellCommand("svc power stayon true");
+        device.executeShellCommand("wm dismiss-keyguard");
         device.executeShellCommand("am start -W -n com.ezwrt.app/.MainActivity");
         allowLocalNetworkIfAsked();
 
@@ -53,6 +57,11 @@ public class ConnectTest {
             device.wait(Until.hasObject(selector), 2_000);
             List<UiObject2> found = device.findObjects(selector);
             if (found.size() >= count) return found;
+            // Say so when the app is gone, instead of swiping around the system.
+            String front = device.getCurrentPackageName();
+            if (front != null && !front.equals("com.ezwrt.app")) {
+                throw new AssertionError("The app left the screen, " + front + " is in front");
+            }
             boolean down = swipes / 8 % 2 == 0;
             device.swipe(x, down ? bottom : top, x, down ? top : bottom, 40);
         }

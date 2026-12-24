@@ -104,8 +104,8 @@ jobs:
       run: |
         node mock-server/index.cjs &
         (cd android && ./gradlew :uitest:connectedDebugAndroidTest) || {
-          "$ANDROID_HOME/platform-tools/adb" logcat -d \
-            | grep -E 'AndroidRuntime|chromium|Capacitor|TestRunner' | tail -200
+          "$ANDROID_HOME/platform-tools/adb" logcat -d -b main,system,crash,events \
+            | grep -E 'AndroidRuntime|chromium|Capacitor|TestRunner|com\.ezwrt\.app|DEBUG  |lowmemorykiller|am_(crash|anr|kill|proc_died)' | tail -300
           exit 1
         }
 
