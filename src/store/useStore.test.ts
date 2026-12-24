@@ -947,11 +947,16 @@ describe('polling', () => {
   });
 
   it.each([
-    ['192.168.1.1', '192.168.1.1', '/ubus'],
-    ['localhost', '192.168.1.1', 'http://192.168.1.1/ubus'],
-  ])('in production, a page on %s reaches router %s at %s', async (hostname, ip, url) => {
+    ['http:', '192.168.1.1', '192.168.1.1', '/ubus'],
+    ['https:', '192.168.1.1', '192.168.1.1', '/ubus'],
+    ['https:', '192.168.1.1', 'https://192.168.1.1', '/ubus'],
+    ['http:', 'localhost', '192.168.1.1', 'http://192.168.1.1/ubus'],
+    ['http:', 'localhost', 'https://192.168.1.1:8443', 'https://192.168.1.1:8443/ubus'],
+    // Asked for https: must not fall back to the page's own plain http.
+    ['http:', '192.168.1.1', 'https://192.168.1.1', 'https://192.168.1.1/ubus'],
+  ])('in production, an %s page on %s reaches router %s at %s', async (protocol, hostname, ip, url) => {
     vi.stubEnv('PROD', true);
-    vi.stubGlobal('window', { location: { hostname } });
+    vi.stubGlobal('window', { location: { protocol, hostname } });
     localStorage.setItem('routerIp', ip);
     const client = makeClient();
     const { useStore } = await loadStore(client);

@@ -43,11 +43,10 @@ Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant EZ-WRT the re
   "ezwrt": {
     "description": "EZ-WRT Access",
     "read": {
-      "uci": [ "wireless", "adblock", "network", "firewall", "dhcp" ],
+      "uci": [ "wireless", "adblock", "firewall", "sqm" ],
       "ubus": {
         "session": [ "access" ],
         "uci": [ "get", "changes" ],
-        "service": [ "list" ],
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
@@ -69,7 +68,9 @@ Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant EZ-WRT the re
 
 Enable the ubus HTTP bridge. `ubus_cors` is required whenever the app is *not*
 served by the router itself (phone app, dev machine) — browsers block
-cross-origin ubus calls otherwise:
+cross-origin ubus calls otherwise. It also lets any website try to log in, so
+**set a strong root password first** (`passwd`): a fresh OpenWrt has none and
+accepts any.
 
 ```bash
 uci set uhttpd.main.ubus_prefix='/ubus'

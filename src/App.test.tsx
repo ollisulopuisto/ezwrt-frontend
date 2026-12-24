@@ -81,11 +81,14 @@ describe('App polling', () => {
     expect(fetchData).toHaveBeenCalledTimes(3);
   });
 
-  it('keeps the dashboard on screen when a later poll fails', async () => {
+  it('keeps the dashboard on screen when a later poll fails', { timeout: 15000 }, async () => {
     useStore.setState({ wifiConfig: {}, error: 'Router is away', routerPass: '' });
     await mount(<App />);
     expect(container.textContent).toContain('Router is away');
-    expect(container.textContent).toContain('Adblock Settings');
+    // Two of the modules load lazily and hold back the rest until they arrive.
+    await vi.waitFor(() => act(async () => {
+      expect(container.textContent).toContain('Adblock Settings');
+    }), { timeout: 10000 });
   });
 });
 

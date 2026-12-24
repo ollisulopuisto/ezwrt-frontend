@@ -7,6 +7,26 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Security audit - 2026-12-24
+
+Fixed, each checked against the real daemons where they are involved:
+
+- **The installer opened the router to every website when root had no password.**
+  rpcd then accepts any password, and `ubus_cors` lets any page log in. The
+  installer now refuses, and `verify-on-router.sh` fails on such a router.
+  `EZWRT_CORS=0` leaves cross-origin access off altogether.
+- `README.md` and `USAGE.md` still told people to grant read access to `network`.
+  A test now keeps every copy of the ACL equal to the installer's.
+- `https://` router addresses were rejected, although the app suggested them.
+- iOS backups included the router password. CI launches the app in a simulator
+  and checks the exclusion.
+- The ACL no longer grants `service list` or reading `dhcp`; nothing used them.
+- The mock server refuses section names that reach `Object.prototype`.
+- `npm audit` is clean. The four findings were in development packages.
+
+Not fixable here: OpenWrt does not limit login attempts, and on a router with
+LuCI a root session can read the WireGuard keys whatever our ACL says.
+
 ## Tested against real rpcd and uhttpd - 2026-12-23
 
 **The app could not have logged in to any router before this.** uhttpd accepts
@@ -176,7 +196,7 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | Mock server binds loopback by default | MOCK | It takes config writes with fixed fake creds and open CORS; `HOST=0.0.0.0` opts into LAN exposure for phone testing |
 | Mock never logs credentials | MOCK | Dev terminals end up in screenshots |
 | `verify-on-router.sh` sends request bodies via stdin | RPCD | `curl -d "<json>"` put the password and session tokens in `ps` for the duration of every request |
-| ACL: `network` is write-only — WireGuard keys unreadable | RPCD | The app writes that config (VPN toggle) but never reads it |
+| ACL: `network` is write-only — WireGuard keys unreadable without LuCI | RPCD | The app writes that config (VPN toggle) but never reads it. LuCI's own ACL lets a root session read it |
 | No default password; polling gated on credentials | MOCK, UI | Browser-verified: zero ubus requests before a password is entered. IP and `root` stay prefilled — neither is a secret |
 | Snapshot stores SSIDs only; legacy snapshots scrubbed on load | MOCK, UI | `crypto.subtle` does not exist on an `http://` origin, so encrypting was never an option; the fix is not storing keys. Safe Apply covers the "broke my key" case |
 | Connection inputs trimmed on save | MOCK | A trailing space from a phone keyboard was a miserable login loop |
@@ -327,7 +347,8 @@ Two caveats that belong in the UI rather than hidden, if we build this:
   session token never leaves the app (it is not a cookie), so classic CSRF does
   not apply — but a drive-by page can hammer `session.login` with guessed
   credentials. Required for any off-router client, so it stays; the mitigation
-  is a strong router password. The app no longer ships a guessed default
+  is a strong router password. The installer refuses to run without one, and
+  `EZWRT_CORS=0` turns the access off for people who do not need it. The app no longer ships a guessed default
   password, so it at least never hands the attacker a first try.
 - **EZ-WRT toggles a guest network, it does not create one.** If the wireless
   config has no guest interface, the module does not appear.

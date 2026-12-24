@@ -13,6 +13,9 @@
 #
 # EZWRT_DIST_INSECURE=1 skips verification. Only sensible for a URL you control
 # on a network you trust, and it is loud about what it is giving up.
+#
+# EZWRT_CORS=0 keeps other origins out of the router API. Use it when the app is
+# only ever opened from the router itself; the phone app needs access left on.
 
 set -e
 
@@ -24,6 +27,16 @@ fi
 ACL_DIR="/usr/share/rpcd/acl.d"
 ACL_FILE="$ACL_DIR/ezwrt.json"
 WWW_DIR="/www/ezwrt"
+SHADOW_FILE="/etc/shadow"
+
+# A fresh OpenWrt has no root password, and rpcd then accepts any. Opening its
+# API to the browser in that state lets every website you visit log in as root.
+if [ -z "$(awk -F: '$1 == "root" { print $2 }' "$SHADOW_FILE")" ]; then
+  echo "Error: root has no password. Nothing was changed." >&2
+  echo "Without one, any website you visit could take over this router." >&2
+  echo "Set a strong password with 'passwd', then run this installer again." >&2
+  exit 1
+fi
 
 TARBALL=""
 STAGE_DIR=""
@@ -58,11 +71,10 @@ cat > "$ACL_FILE" << 'EOF'
   "ezwrt": {
     "description": "EZ-WRT Access",
     "read": {
-      "uci": [ "wireless", "adblock", "firewall", "dhcp", "sqm" ],
+      "uci": [ "wireless", "adblock", "firewall", "sqm" ],
       "ubus": {
         "session": [ "access" ],
         "uci": [ "get", "changes" ],
-        "service": [ "list" ],
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
@@ -88,9 +100,14 @@ EOF
 echo ">>> Step 3: Enabling the ubus HTTP bridge..."
 uci set uhttpd.main.ubus_prefix='/ubus'
 # Required when the app is not served from the router itself (phone app, dev
-# machine); browsers block cross-origin ubus calls otherwise. Requests are still
-# authenticated with the router's own credentials.
-uci set uhttpd.main.ubus_cors='1'
+# machine); browsers block cross-origin ubus calls otherwise. It also lets any
+# website try to log in, with no limit on guesses, so the root password is all
+# that stands in the way.
+if [ "$EZWRT_CORS" = "0" ]; then
+  uci set uhttpd.main.ubus_cors='0'
+else
+  uci set uhttpd.main.ubus_cors='1'
+fi
 uci commit uhttpd
 
 if [ -n "$EZWRT_DIST_URL" ]; then

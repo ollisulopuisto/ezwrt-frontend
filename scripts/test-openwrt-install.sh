@@ -59,6 +59,14 @@ cat "$src" > "$dest"
 STUB
 chmod +x "$WORK/bin/wget"
 
+# --- stub uci: record what is set --------------------------------------------
+cat > "$WORK/bin/uci" <<'STUB'
+#!/bin/sh
+echo "$*" >> "$UCI_LOG"
+STUB
+chmod +x "$WORK/bin/uci"
+echo 'root:$1$salt$hash:0:0:99999:7:::' > "$WORK/shadow"
+
 # --- fixtures ----------------------------------------------------------------
 mkdir -p "$WORK/dist/assets"
 echo '<!doctype html><title>EZ-WRT</title>' > "$WORK/dist/index.html"
@@ -99,12 +107,12 @@ sed \
   -e 's|^if \[ "$(id -u)" -ne 0 \]; then|if false; then|' \
   -e 's|^apk |true |' \
   -e 's|^/etc/init.d/|true /etc/init.d/|' \
-  -e 's|^uci |true uci |' \
+  -e 's|^SHADOW_FILE=.*|SHADOW_FILE="'"$WORK"'/shadow"|' \
   "$SRC" > "$WORK/install.sh"
 
 run() { # run <label> <pass|fail> <env assignments...>
   label="$1"; expect="$2"; shift 2
-  out="$(env "PATH=$WORK/bin:$PATH" "WGET_SERVE_DIR=$WORK/serve" "$@" \
+  out="$(env "PATH=$WORK/bin:$PATH" "WGET_SERVE_DIR=$WORK/serve" "UCI_LOG=$WORK/uci.log" "$@" \
         sh "$WORK/install.sh" 2>&1)"; rc=$?
   if [ "$expect" = "pass" ] && [ "$rc" -eq 0 ]; then
     pass "$label"
@@ -148,7 +156,7 @@ for tool in sha256sum shasum openssl; do
   printf '#!/bin/sh\nexit 0\n' > "$WORK/nohash/$tool"
   chmod +x "$WORK/nohash/$tool"
 done
-out="$(env "PATH=$WORK/nohash:$WORK/bin:$PATH" "WGET_SERVE_DIR=$WORK/serve" \
+out="$(env "PATH=$WORK/nohash:$WORK/bin:$PATH" "WGET_SERVE_DIR=$WORK/serve" "UCI_LOG=$WORK/uci.log" \
       "EZWRT_DIST_URL=http://example.invalid/good.tar.gz" \
       "EZWRT_DIST_SHA256=$GOOD_SHA" sh "$WORK/install.sh" 2>&1)"; rc=$?
 if [ "$rc" -ne 0 ] && echo "$out" | grep -qi 'could not compute a checksum'; then
@@ -174,6 +182,30 @@ fi
 
 run "archive without index.html refused" fail \
   "EZWRT_DIST_URL=http://example.invalid/nohtml.tar.gz" "EZWRT_DIST_INSECURE=1"
+
+echo "== Router exposure =="
+cors() { sed -n "s/^set uhttpd.main.ubus_cors=//p" "$WORK/uci.log"; }
+
+: > "$WORK/uci.log"
+run "installs without extra settings" pass "EZWRT_UNUSED=1"
+[ "$(cors)" = "1" ] && pass "cross-origin access on by default" || fail "ubus_cors is '$(cors)', not 1"
+
+: > "$WORK/uci.log"
+run "installs with EZWRT_CORS=0" pass "EZWRT_CORS=0"
+[ "$(cors)" = "0" ] && pass "EZWRT_CORS=0 turns cross-origin access off" || fail "ubus_cors is '$(cors)', not 0"
+
+# As OpenWrt ships it; then a file without root, which must fail closed too.
+for entry in 'root:::0:99999:7:::' 'daemon:*:0:0:99999:7:::'; do
+  : > "$WORK/uci.log"; rm -f "$WORK/acl/ezwrt.json"
+  echo "$entry" > "$WORK/shadow"
+  run "refuses with shadow entry '$entry'" fail "EZWRT_UNUSED=1"
+  if [ -s "$WORK/uci.log" ] || [ -f "$WORK/acl/ezwrt.json" ]; then
+    fail "router was changed despite the refusal"
+  else
+    pass "nothing was changed"
+  fi
+done
+echo 'root:$1$salt$hash:0:0:99999:7:::' > "$WORK/shadow"
 
 echo "== Housekeeping =="
 if ls /tmp/ezwrt-dist.* /tmp/ezwrt-stage.* >/dev/null 2>&1; then

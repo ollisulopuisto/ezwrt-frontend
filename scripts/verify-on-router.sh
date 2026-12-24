@@ -166,6 +166,15 @@ if [ -z "$SESSION" ]; then
 fi
 pass "logged in (session ${SESSION%%????????????????????????}...)"
 
+WRONG=$(rpc "$NULL_SESSION" session login "{\"username\":\"$USERNAME\",\"password\":\"ezwrt-wrong-$$\"}")
+if [ -n "$(session_of "$WRONG")" ]; then
+  fail "ANY password is accepted for $USERNAME — no password is set"
+  info "With ubus_cors on, every website you visit could take over this router."
+  info "Set one now: ssh root@<router> passwd"
+else
+  pass "a wrong password is rejected"
+fi
+
 # --- 2. Reads the dashboard needs -------------------------------------------
 head1 "2. Dashboard reads (ACL coverage)"
 

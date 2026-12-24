@@ -93,14 +93,16 @@ export const isValidTimeString = (time: string): boolean => {
 };
 
 /**
- * Validates router endpoint format (host or host:port).
+ * Validates router endpoint format (host or host:port, plain http unless
+ * prefixed with https://).
  * Host can be a valid IPv4 address or domain/hostname (RFC 1123).
  * Prevents SSRF / malformed URL injection or unintended base URLs.
  */
 export const isValidRouterEndpoint = (endpoint: string): boolean => {
   if (typeof endpoint !== 'string') return false;
   if (/[\r\n\s]/.test(endpoint)) return false;
-  // Disallow scheme, credentials, path, query, or fragment characters
+  endpoint = endpoint.replace(/^https:\/\//, '');
+  // Disallow any other scheme, credentials, path, query, or fragment characters
   if (/[/?#@\\]/.test(endpoint)) return false;
 
   const colonIdx = endpoint.lastIndexOf(':');

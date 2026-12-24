@@ -71,6 +71,17 @@ describe('mock-server ubus logging', () => {
     expect(log.mock.calls[0].slice(0, 2)).toEqual(['[ubus]', 'session %s %j']);
   });
 
+  it('cannot be made to modify Object.prototype', async () => {
+    const { result } = JSON.parse((await call('session', { username: 'root', password: 'admin' })).body);
+    // Written out: a literal { __proto__ } would set the prototype instead.
+    const args = JSON.parse('{"config":"firewall","section":"__proto__","values":{"polluted":"yes"}}');
+    const reply = await postJson({
+      jsonrpc: '2.0', id: 1, method: 'call', params: [result[1].ubus_rpc_session, 'uci', 'set', args],
+    });
+    expect(JSON.parse(reply.body).result).toEqual([2]);
+    expect(({} as Record<string, unknown>).polluted).toBeUndefined();
+  });
+
   it('never logs credentials', async () => {
     await call('session', { username: 'root', password: 'hunter2' });
     expect(JSON.stringify(vi.mocked(console.log).mock.calls)).not.toContain('hunter2');
