@@ -60,6 +60,13 @@ their own; they do now.
 OPEN: no physical router yet. The device list may be empty where dnsmasq serves
 IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
 
+## Android connection - 2026-12-24
+
+- The Android app could not reach an `http://` router: its page came from `https://localhost`, and the WebView blocks http requests from there. It now uses `http://localhost`.
+- On Android 17 the app also asks for access to the local network, which that version blocks by default.
+- CI logs in to the mock router from the debug app in an emulator, on Android 14 and 17.
+- OPEN: not tried on a phone, and the minified release build has not been launched.
+
 ## Capacitor 9 migration - 2026-12-22
 
 - Moved `@capacitor/*` to 9.2 and migrated both native projects with `cap migrate`. This drops Android 7 (minimum API 24 to 26) and iOS 15 (minimum 15 to 16).
@@ -179,7 +186,8 @@ run `scripts/verify-on-router.sh`. See "Verifying on real hardware" in
 | Installer sets `ubus_cors` / `ubus_prefix` | REASONED | Without CORS every off-router client is blocked |
 | Installer no longer claims the app is installed; optional `EZWRT_DIST_URL` | REASONED | |
 | Tarball install verified by SHA-256, rejects path traversal, stages before swapping | Verified | `scripts/test-openwrt-install.sh`, run in CI — the archive is unpacked as root |
-| Android cleartext HTTP, iOS ATS local networking | OPEN | Config written; **no device build has been run** |
+| Android app reaches an http router | Verified in CI | Emulator, against the mock server |
+| iOS app reaches an http router | OPEN | ATS config written; CI launches the app but does not connect |
 | CI on Node 22, `npm ci`, `npm test` | Verified in CI | Vite 7 needs ^20.19 \|\| >=22.12 |
 | Calendar versioning tracks the real date | Verified | Was pinned to `26.2.x`; produced `26.8.0` on the next commit |
 | Tests typechecked in their own tsconfig project | Verified | |
@@ -224,9 +232,8 @@ all four with yes. Left:
    serves IPv4 leases. If it is empty, `luci-rpc getDHCPLeases` is the likely fix.
 4. **adblock** with the package installed.
 
-Also unverified: the **Android and iOS builds**. The cleartext/ATS config is
-written but no device build has been run, so "the packaged app can reach the
-router" is still a claim, not a result.
+Also unverified: the **iOS app** connecting to a router, and either app on a
+physical phone. CI proves the Android debug app can, in an emulator.
 
 ---
 
