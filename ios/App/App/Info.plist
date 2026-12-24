@@ -27,6 +27,18 @@
       <!-- The router is reached over plain http on the LAN. -->
       <key>NSAllowsLocalNetworking</key>
       <true/>
+      <!-- That covers IP addresses, single-word names and .local, but not
+           .lan, the domain OpenWrt gives a network by default. -->
+      <key>NSExceptionDomains</key>
+      <dict>
+        <key>lan</key>
+        <dict>
+          <key>NSIncludesSubdomains</key>
+          <true/>
+          <key>NSExceptionAllowsInsecureHTTPLoads</key>
+          <true/>
+        </dict>
+      </dict>
     </dict>
     <key>NSLocalNetworkUsageDescription</key>
     <string>EZ-WRT connects to your router on your local network to manage it.</string>
