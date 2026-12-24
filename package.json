@@ -1,7 +1,7 @@
 {
   "name": "ezwrt",
   "private": true,
-  "version": "26.12.2",
+  "version": "26.12.3",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -10,6 +10,7 @@
     "test": "vitest run",
     "preview": "vite preview",
     "mock-server": "node mock-server/index.cjs",
+    "test:router": "sh scripts/test-router.sh",
     "test:installer": "sh scripts/test-openwrt-install.sh",
     "bump-version": "node scripts/bump-version.js",
     "prepare": "husky"

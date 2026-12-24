@@ -1,0 +1,23 @@
+config wifi-device 'radio0'
+	option band '2g'
+
+config wifi-device 'radio1'
+	option band '5g'
+
+config wifi-iface 'default_radio0'
+	option device 'radio0'
+	option ssid 'EZ-WRT 2.4GHz'
+	option key 'password123'
+	option disabled '0'
+
+config wifi-iface 'default_radio1'
+	option device 'radio1'
+	option ssid 'EZ-WRT 5GHz'
+	option key 'password123'
+	option disabled '0'
+
+config wifi-iface 'guest'
+	option device 'radio0'
+	option ssid 'EZ-Guest-WiFi'
+	option key 'guestpass123'
+	option disabled '1'

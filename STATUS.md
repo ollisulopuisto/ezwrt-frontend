@@ -7,6 +7,39 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Tested against real rpcd and uhttpd - 2026-12-23
+
+**The app could not have logged in to any router before this.** uhttpd accepts
+one JSON-RPC method, `call`; the client sent `session.login`, `uci.set` and so
+on, and got "Method not found". The mock had been written to accept the same
+wrong format, so every test passed. This probably explains the "Login failed
+(Code: Unknown)" recorded in `PROGRESS.md`.
+
+`npm run test:router` now runs the client against the real daemons, in CI too.
+Found that way or by reading their source, and fixed:
+
+- The request format, in the client, the mock and `verify-on-router.sh`.
+- After an undo or a timeout, rpcd stages the rejected edit again in the same
+  session. The app showed it as still active, and the next change would have
+  silently applied it. EZ-WRT now drops the session after every rollback.
+- A change that failed half-way left its edits staged for the next one.
+- "Undo now" reported success even when the undo had failed.
+- Saving unchanged settings was reported as an error (rpcd: "no data").
+- The device list read `ip` and colon-separated MACs; odhcpd sends `address` and
+  bare hex. Pausing a device could not have worked.
+- adblock was shown as off whenever its loader had finished. The app now reads
+  `adb_enabled`.
+- Restoring a snapshot failed on routers without adblock.
+- An expired session is an error (-32002), not status 6. Status 6 is a config the
+  ACL withholds, and no longer causes a fresh login on every poll.
+
+Lint is clean and enforced in CI. App polling, the WiFi, port forwarding and
+adblock modules, and the VPN, pause, schedule and reboot actions had no tests of
+their own; they do now.
+
+OPEN: no physical router yet. The device list may be empty where dnsmasq serves
+IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
+
 ## Capacitor 9 migration - 2026-12-22
 
 - Moved `@capacitor/*` to 9.2 and migrated both native projects with `cap migrate`. This drops Android 7 (minimum API 24 to 26) and iOS 15 (minimum 15 to 16).
@@ -45,12 +78,14 @@ those things actually stands.
 ## Confidence levels
 
 The important distinction in this project is **what the mock proves versus what
-a router proves**. The mock server was written alongside the client, so the two
-agreeing shows they are consistent — not that either matches rpcd.
+a router proves**. A mock written alongside the client only shows that the two
+agree. The contract tests therefore run against both the mock and the real
+daemons.
 
 | Level | Meaning |
 | --- | --- |
 | **HW** | Verified against a real OpenWrt router |
+| **RPCD** | Verified against the real rpcd and uhttpd in a container (`npm run test:router`); hardware services are stand-ins |
 | **MOCK** | Verified by tests against `mock-server/`, which models UCI semantics |
 | **UI** | Driven in a real browser against the mock |
 | **REASONED** | Follows from documented rpcd/OpenWrt behaviour, never executed |
@@ -69,26 +104,27 @@ run `scripts/verify-on-router.sh`. See "Verifying on real hardware" in
 
 | Item | Level | Notes |
 | --- | --- | --- |
-| Create sections with `uci.add` when `uci.set` returns not-found | MOCK | `uci set` only edits existing sections; device pause, bedtime and port forwarding all depend on this |
+| Create sections with `uci.add` when `uci.set` returns not-found | RPCD | `uci set` only edits existing sections; device pause, bedtime and port forwarding all depend on this |
 | Apply/reload after changes so they take effect | MOCK | Committing alone changes nothing on a running system |
 | Re-assert `enabled='1'` when re-blocking a device | MOCK, UI | pause → unpause → pause used to silently do nothing |
-| Port forwards as `redirect` sections with `target DNAT` | MOCK | Were written as `rule` + `ACCEPT`, overriding what the UI passed |
-| Session reuse, re-login once on permission-denied | MOCK | Was logging in on every 5s poll |
+| Port forwards as `redirect` sections with `target DNAT` | RPCD | Were written as `rule` + `ACCEPT`, overriding what the UI passed |
+| Session reuse, re-login once when the session has expired | RPCD | Was logging in on every 5s poll |
 | WAN device resolved from the `wan` interface | MOCK | Was hardcoded to `eth1` |
-| adblock switch at `adblock.global.adb_enabled` | REASONED | Schema is a guess — question 4 below |
+| adblock switch at `adblock.global.adb_enabled` | REASONED | Matches the adblock package source; package not run |
 | `service.event` config.change fallback for old rpcd | MOCK | Used only when `uci.apply` is missing |
 
 ### Safe Apply (rollback timer)
 
 | Item | Level | Notes |
 | --- | --- | --- |
-| Stage → `uci apply` with `rollback:true` + 90s timer | MOCK | Never commit first; rpcd applies what is staged |
-| Confirm / Undo buttons (`uci confirm` / `uci rollback`) | MOCK, UI | |
-| Router reverts when nobody confirms | MOCK, UI | Integration tests let a real timer fire; browser test watches the banner clear |
-| Countdown persisted across a reload | UI | So a user disconnected by their own change can reconnect and still confirm |
+| Stage → `uci apply` with `rollback:true` + 90s timer | RPCD | Never commit first; rpcd applies what is staged |
+| Confirm / Undo buttons (`uci confirm` / `uci rollback`) | RPCD, UI | |
+| Router reverts when nobody confirms | RPCD, UI | Integration tests let a real timer fire; browser test watches the banner clear |
+| Countdown persisted across a reload | RPCD, UI | So a user disconnected by their own change can reconnect and still confirm |
 | Only one pending change; other controls disabled | MOCK, UI | Stacking changes would make the rollback point meaningless |
 | Falls back to plain commit when `uci.apply` is absent, and says so | MOCK | No safety net on that path, by design |
-| **Confirm accepted from a new session after reconnecting** | OPEN | The assumption the whole feature rests on — question 1 below |
+| **Confirm accepted after reconnecting** | RPCD, UI | While an apply is pending, a new login gets the applying session back |
+| Session dropped after every rollback | RPCD, UI | Otherwise rpcd's re-staged edit goes out with the next change |
 
 ### Dashboard
 
@@ -119,7 +155,7 @@ run `scripts/verify-on-router.sh`. See "Verifying on real hardware" in
 | Item | Level | Notes |
 | --- | --- | --- |
 | ACL grants reading `sqm`, for the offload/shaping conflict check | REASONED | Existing installs predate this; the app degrades to "cannot tell" rather than assuming |
-| ACL grants ubus `uci` methods (`get`/`changes`, `add`/`set`/`delete`/`commit`/`apply`/`confirm`/`rollback`) | REASONED | uhttpd authorises per object *and* method; per-config grants alone were never enough — question 3 below |
+| ACL grants ubus `uci` methods (`get`/`changes`, `add`/`set`/`delete`/`commit`/`apply`/`confirm`/`rollback`) | RPCD | uhttpd authorises per object *and* method; per-config grants alone were never enough |
 | Installer sets `ubus_cors` / `ubus_prefix` | REASONED | Without CORS every off-router client is blocked |
 | Installer no longer claims the app is installed; optional `EZWRT_DIST_URL` | REASONED | |
 | Tarball install verified by SHA-256, rejects path traversal, stages before swapping | Verified | `scripts/test-openwrt-install.sh`, run in CI — the archive is unpacked as root |
@@ -139,8 +175,8 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | CI token scoped to `contents: read` | Verified in CI | Build-and-test needs nothing more |
 | Mock server binds loopback by default | MOCK | It takes config writes with fixed fake creds and open CORS; `HOST=0.0.0.0` opts into LAN exposure for phone testing |
 | Mock never logs credentials | MOCK | Dev terminals end up in screenshots |
-| `verify-on-router.sh` sends request bodies via stdin | Verified vs mock, 21/21 | `curl -d "<json>"` put the password and session tokens in `ps` for the duration of every request |
-| ACL: `network` is write-only — WireGuard keys unreadable | MOCK, REASONED | The app writes that config (VPN toggle) but never reads it; the mock now enforces the ACL, proving no code path needs the read. rpcd honouring write-without-read is checked by `verify-on-router.sh` 2b |
+| `verify-on-router.sh` sends request bodies via stdin | RPCD | `curl -d "<json>"` put the password and session tokens in `ps` for the duration of every request |
+| ACL: `network` is write-only — WireGuard keys unreadable | RPCD | The app writes that config (VPN toggle) but never reads it |
 | No default password; polling gated on credentials | MOCK, UI | Browser-verified: zero ubus requests before a password is entered. IP and `root` stay prefilled — neither is a secret |
 | Snapshot stores SSIDs only; legacy snapshots scrubbed on load | MOCK, UI | `crypto.subtle` does not exist on an `http://` origin, so encrypting was never an option; the fix is not storing keys. Safe Apply covers the "broke my key" case |
 | Connection inputs trimmed on save | MOCK | A trailing space from a phone keyboard was a miserable login loop |
@@ -150,29 +186,23 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | Item | Level | Notes |
 | --- | --- | --- |
 | Mock server models UCI semantics, real ubus error codes, staged vs committed, apply snapshot + timer, `delete`, `changes` | — | It previously returned fake success for everything, which is what hid every bug above |
-| 38 unit + integration tests | — | Integration tests fork the mock server and wait out real rollback timers |
-| `scripts/verify-on-router.sh` | Verified both ways | 21/21 against the mock; 7 correct failures against a deliberately broken stub |
+| Unit, component and contract tests | RPCD | The contract tests run against the mock and the real daemons, and wait out real rollback timers |
+| `scripts/verify-on-router.sh` | RPCD | 23/23 against the real daemons and the mock |
 
 ---
 
 ## Open questions (blocked on hardware)
 
-Ranked by consequence. Full detail in `README_OPENWRT.md`; questions 1–4 are
-automated by `scripts/verify-on-router.sh`.
+Confirming after a reconnect, applying staged changes, ACL completeness and
+write-without-read were questions 1, 2, 3 and 6 here. The container tests answer
+all four with yes. Left:
 
-1. **`uci confirm` from a new session.** If rpcd binds the pending apply to the
-   session that called apply, a user disconnected by their own change can never
-   confirm — every such change would revert, making Safe Apply worse than
-   nothing. The app would have to warn instead of promising a safety net.
-2. **`uci apply` sees session-staged changes.** If not, writes silently do nothing.
-3. **ACL completeness** for `apply` / `confirm` / `rollback`.
-4. **adblock schema** — `global` / `adb_enabled`, and the `service list` instance key.
-5. **fw4 honours `start_time`/`stop_time`** on rules, or Bedtime does nothing.
-   Needs a shell on the box: `fw4 print | grep -i -A2 'meta hour'`.
-6. **rpcd honours a write-without-read grant.** The tightened ACL keeps
-   `network` out of `read.uci` (WireGuard keys) while still writing it for the
-   VPN toggle. `verify-on-router.sh` 2b proves it either way; if it fails,
-   re-add `network` to the read list and the toggle works again.
+1. **Do services actually reload and behave?** The container has no netifd,
+   procd, odhcpd, fw4 or radio.
+2. **Bedtime times.** fw4 supports `start_time`/`stop_time`, possibly in UTC.
+3. **Device list on stock OpenWrt**, where dnsmasq rather than odhcpd usually
+   serves IPv4 leases. If it is empty, `luci-rpc getDHCPLeases` is the likely fix.
+4. **adblock** with the package installed.
 
 Also unverified: the **Android and iOS builds**. The cleartext/ATS config is
 written but no device build has been run, so "the packaged app can reach the
@@ -301,8 +331,6 @@ Two caveats that belong in the UI rather than hidden, if we build this:
   password, so it at least never hands the attacker a first try.
 - **EZ-WRT toggles a guest network, it does not create one.** If the wireless
   config has no guest interface, the module does not appear.
-- **`npm run lint` fails on `main`** with pre-existing `no-explicit-any` errors,
-  so it is not wired into CI.
 
 ---
 
@@ -388,8 +416,6 @@ longer resolves, it has to be rebuilt from the description below.
 - **Backporting rollback to the pre-`uci.apply` fallback path.** Would mean
   building backup + detached timer + confirm in sh, for routers whose rpcd
   predates 2018. Such a device would struggle to run this app anyway.
-- **Wiring `npm run lint` into CI now.** It fails on `main` for pre-existing
-  reasons; adding it would make CI red for something this work did not cause.
 - **Auto-confirming "low risk" changes** to skip the banner. Every control here
   can strand the user — pausing a device can pause the phone you are holding —
   so there is no safe subset worth the inconsistency.

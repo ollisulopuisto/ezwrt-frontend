@@ -1,0 +1,4 @@
+# Only test/router/Dockerfile is built from here; send it just what it copies.
+*
+!test/router
+!scripts/openwrt-install.sh

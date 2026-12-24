@@ -4,6 +4,11 @@ import {
   APPLY_TIMEOUT_SECONDS,
   UbusError,
   UBUS_STATUS_NOT_FOUND,
+  UBUS_STATUS_NO_DATA,
+  type Device,
+  type UciSection,
+  type UciValues,
+  type WifiSection,
 } from '../services/UbusClient';
 import {
   isValidRouterEndpoint,
@@ -13,6 +18,7 @@ import {
   isValidMacAddress,
   isValidTimeString,
   isValidUciSection,
+  type PortForwardRuleInput,
 } from '../utils/validation';
 
 /**
@@ -53,13 +59,6 @@ const writePendingApply = (pending: PendingApply | null) => {
   }
 };
 
-interface WifiSection {
-  ssid: string;
-  key: string;
-  disabled: number;
-  device?: string;
-}
-
 interface SettingsBackup {
   savedAt: string;
   // SSIDs only. WiFi keys are deliberately not stored: localStorage is plain
@@ -81,7 +80,7 @@ const scrubLegacyBackup = () => {
     if (!raw) return;
     const parsed = JSON.parse(raw);
     let hadKeys = false;
-    Object.values(parsed?.wifi || {}).forEach((conf: any) => {
+    Object.values(parsed?.wifi || {}).forEach((conf) => {
       if (conf && typeof conf === 'object' && 'key' in conf) {
         delete conf.key;
         hadKeys = true;
@@ -138,6 +137,9 @@ interface RpcErrorLike {
 const routerErrorMessage = (err: unknown): string => {
   // Structural check (name + code) so it works across module boundaries where
   // `instanceof UbusError` would fail due to class-instance identity.
+  if ((err as RpcErrorLike | null)?.name === 'LoginError') {
+    return 'The router did not accept that username and password.';
+  }
   const e = err as RpcErrorLike | null | undefined;
   const isRpcError =
     err instanceof UbusError ||
@@ -159,7 +161,7 @@ const routerErrorMessage = (err: unknown): string => {
  * to be located by type rather than assumed.
  */
 export const findDefaultsSection = (
-  values: Record<string, any> | null | undefined
+  values: UciValues | null | undefined
 ): string | null => {
   const match = Object.entries(values || {}).find(([, conf]) => conf?.['.type'] === 'defaults');
   return match ? match[0] : null;
@@ -170,18 +172,10 @@ export const findDefaultsSection = (
  * read the sqm config at all — most often an older ACL that predates the grant,
  * which must not be reported as "no shaping configured".
  */
-export const readSqmActive = (values: Record<string, any> | null | undefined): boolean =>
+export const readSqmActive = (values: UciValues | null | undefined): boolean =>
   Object.values(values || {}).some(
-    (conf: any) => conf?.['.type'] === 'queue' && isEnabled(conf?.enabled)
+    (conf: UciSection) => conf?.['.type'] === 'queue' && isEnabled(conf?.enabled)
   );
-
-const isDisabled = (value: unknown) => value === 1 || value === '1' || value === true;
-
-const isAdblockRunning = (status: any): boolean => {
-  const instances = status?.adblock?.instances;
-  if (!instances) return false;
-  return Object.values(instances).some((instance: any) => !!instance?.running);
-};
 
 /** Optional data: a missing service must not take the whole dashboard down. */
 const optional = async <T,>(call: () => Promise<T>, fallback: T): Promise<T> => {
@@ -204,14 +198,14 @@ interface AppState {
   error: string | null;
   uptime: number;
   trafficHistory: { time: string, rx: number, tx: number }[];
-  firewallRules: any | null;
+  firewallRules: UciValues | null;
   /** null when the firewall config has no readable `defaults` section. */
   flowOffloading: boolean | null;
   flowOffloadingSection: string | null;
   /** null means undetermined (e.g. the ACL does not grant reading `sqm`). */
   sqmActive: boolean | null;
   guestWifiEnabled: boolean;
-  devices: any[];
+  devices: Device[];
   vpnStatus: { up: boolean, ip: string, uptime: number } | null;
   settingsBackupAt: string | null;
   settingsMessage: string | null;
@@ -225,7 +219,7 @@ interface AppState {
   toggleAdblock: () => Promise<void>;
   setRouterIp: (ip: string, user: string, pass: string) => void;
   rebootRouter: () => Promise<void>;
-  addFirewallRule: (rule: any) => Promise<void>;
+  addFirewallRule: (rule: PortForwardRuleInput) => Promise<void>;
   toggleGuestWifi: () => Promise<void>;
   setFlowOffloading: (enabled: boolean) => Promise<void>;
   toggleDeviceInternet: (mac: string, block: boolean) => Promise<void>;
@@ -276,14 +270,17 @@ export const useStore = create<AppState>((set, get) => {
     }
 
     set({ loading: true });
+    let staged = true;
     try {
       await mutate();
-      const mode = await ubusClient.applyChanges(
+      const applied = await ubusClient.applyChanges(
         Array.isArray(config) ? config : [config]
       );
-      if (afterApply) await afterApply();
+      staged = false;
 
-      if (mode === 'rollback') {
+      if (applied === 'rollback') {
+        // Before afterApply: the router's timer is already running, so the user
+        // needs the confirm button even if the follow-up step fails.
         const pending: PendingApply = {
           summary,
           expiresAt: Date.now() + APPLY_TIMEOUT_SECONDS * 1000,
@@ -293,12 +290,16 @@ export const useStore = create<AppState>((set, get) => {
         set({ pendingApply: pending });
       } else {
         set({
-          settingsMessage: 'Applied. This router does not support automatic rollback.',
+          settingsMessage: applied === 'committed'
+            ? 'Applied. This router does not support automatic rollback.'
+            : 'Nothing to change: the router already has these settings.',
         });
       }
 
+      if (afterApply) await afterApply();
       await get().fetchData();
-    } catch (err: any) {
+    } catch (err) {
+      if (staged) ubusClient.discardStaged();
       set({ error: routerErrorMessage(err), loading: false });
     }
   };
@@ -345,27 +346,27 @@ export const useStore = create<AppState>((set, get) => {
 
       try {
         // Wireless config is the one hard requirement; everything else degrades.
-        const wifiRes: any = await ubusClient.getWifiConfig();
+        const wifiRes = await ubusClient.getWifiConfig();
 
         if (wanDevice === null) {
           wanDevice = (await ubusClient.getWanDevice()) || 'wan';
         }
 
-        const [adblockRes, systemRes, networkRes, firewallRes, devicesRes, vpnRes] = await Promise.all([
-          optional<any>(() => ubusClient.getAdblockStatus(), null),
-          optional<any>(() => ubusClient.getSystemStatus(), null),
-          optional<any>(() => ubusClient.getNetworkStats(wanDevice!), null),
-          optional<any>(() => ubusClient.getFirewallRules(), null),
-          optional<any>(() => ubusClient.getDevices(), null),
-          optional<any>(() => ubusClient.getVpnStatus('wg0'), null),
+        const [adblockEnabled, systemRes, networkRes, firewallRes, devices, vpnRes] = await Promise.all([
+          optional(() => ubusClient.getAdblockEnabled(), false),
+          optional(() => ubusClient.getSystemStatus(), null),
+          optional(() => ubusClient.getNetworkStats(wanDevice!), null),
+          optional(() => ubusClient.getFirewallRules(), null),
+          optional(() => ubusClient.getDevices(), []),
+          optional(() => ubusClient.getVpnStatus('wg0'), null),
         ]);
 
         // Kept apart from the batch above: `null` here means "could not read it",
         // which is a different answer from "no shaping configured".
-        let sqmValues: Record<string, any> | null = null;
+        let sqmValues: UciValues | null = null;
         let sqmReadable = true;
         try {
-          sqmValues = ((await ubusClient.getSqmConfig()) as any)?.values || {};
+          sqmValues = (await ubusClient.getSqmConfig())?.values || {};
         } catch (err) {
           // No sqm config at all means the package is not installed, so there is
           // no shaping to protect. Anything else (a denial from an ACL that
@@ -386,20 +387,13 @@ export const useStore = create<AppState>((set, get) => {
           tx: Math.floor(stats.tx_bytes / 1024 / 1024)
         }].slice(-20);
 
-        // Extract devices from nested DHCP response
-        const leaseData = devicesRes?.device || {};
-        let allDevices: any[] = [];
-        Object.values(leaseData).forEach((iface: any) => {
-          if (iface.leases) allDevices = [...allDevices, ...iface.leases];
-        });
-
         const guestSection = findGuestSection(wifiRes?.values);
         const defaultsSection = findDefaultsSection(firewallRes?.values);
 
         const next: Record<string, unknown> = {
           wifiConfig: wifiRes?.values || null,
           guestWifiSection: guestSection,
-          adblockEnabled: isAdblockRunning(adblockRes),
+          adblockEnabled,
           uptime: systemRes?.uptime || 0,
           trafficHistory: newHistory,
           firewallRules: firewallRes?.values || null,
@@ -408,8 +402,8 @@ export const useStore = create<AppState>((set, get) => {
             ? isEnabled(firewallRes?.values?.[defaultsSection]?.flow_offloading)
             : null,
           sqmActive: sqmReadable ? readSqmActive(sqmValues) : null,
-          guestWifiEnabled: guestSection ? !isDisabled(wifiRes?.values?.[guestSection]?.disabled) : false,
-          devices: allDevices,
+          guestWifiEnabled: guestSection ? !isEnabled(wifiRes?.values?.[guestSection]?.disabled) : false,
+          devices,
           vpnStatus: vpnRes
             ? {
                 up: !!vpnRes.up,
@@ -442,7 +436,7 @@ export const useStore = create<AppState>((set, get) => {
         if (Object.keys(patch).length > 0) {
           set(patch as unknown as AppState);
         }
-      } catch (err: any) {
+      } catch (err) {
         set({ error: routerErrorMessage(err), loading: false });
       }
     },
@@ -453,7 +447,12 @@ export const useStore = create<AppState>((set, get) => {
         await ubusClient.confirmChanges();
         writePendingApply(null);
         set({ pendingApply: null, settingsMessage: 'Change confirmed and kept.' });
-      } catch (err: any) {
+      } catch (err) {
+        // Nothing left to confirm: the router's timer beat the click.
+        if (err instanceof UbusError && err.code === UBUS_STATUS_NO_DATA) {
+          await get().applyExpired();
+          return;
+        }
         // The timer is still running: say so rather than implying it is safe.
         set({ error: routerErrorMessage(err), loading: false });
       }
@@ -464,9 +463,18 @@ export const useStore = create<AppState>((set, get) => {
       set({ loading: true });
       try {
         await ubusClient.rollbackChanges();
-      } catch {
-        // Rolling back early is best-effort; the router's timer still fires.
+      } catch (err) {
+        // "No data" means the timer already restored the old settings. Anything
+        // else leaves the change live, so keep the countdown on screen.
+        if (!(err instanceof UbusError && err.code === UBUS_STATUS_NO_DATA)) {
+          set({
+            loading: false,
+            settingsMessage: 'Could not undo it now. The router restores the previous settings when the countdown ends.',
+          });
+          return;
+        }
       }
+      ubusClient.discardStaged();
       writePendingApply(null);
       set({ pendingApply: null, settingsMessage: 'Change reverted.' });
       await get().fetchData();
@@ -474,6 +482,7 @@ export const useStore = create<AppState>((set, get) => {
 
     applyExpired: async () => {
       if (!get().pendingApply) return;
+      ubusClient.discardStaged();
       writePendingApply(null);
       set({
         pendingApply: null,
@@ -489,7 +498,7 @@ export const useStore = create<AppState>((set, get) => {
         await ubusClient.reboot();
         set({ wifiConfig: null, uptime: 0, trafficHistory: [], loading: false });
         alert('Reboot command sent. The interface will reconnect automatically.');
-      } catch (err: any) {
+      } catch (err) {
         set({ error: routerErrorMessage(err), loading: false });
       }
     },
@@ -575,7 +584,7 @@ export const useStore = create<AppState>((set, get) => {
       );
     },
 
-    addFirewallRule: async (rule: any) => {
+    addFirewallRule: async (rule: PortForwardRuleInput) => {
       // Validate port forward rule parameters before staging changes
       if (!isValidPortForwardRule(rule)) {
         set({
@@ -706,7 +715,10 @@ export const useStore = create<AppState>((set, get) => {
             await ubusClient.setWifiConfig(section, { ssid: conf.ssid });
           }
 
-          await ubusClient.setAdblockEnabled(!!backup.adblockEnabled);
+          // Only when it differs: writing it fails where adblock is not installed.
+          if (!!backup.adblockEnabled !== get().adblockEnabled) {
+            await ubusClient.setAdblockEnabled(!!backup.adblockEnabled);
+          }
 
           const guestSection = get().guestWifiSection;
           if (guestSection) {

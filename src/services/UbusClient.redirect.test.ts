@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 /**
  * Regression test for credential forwarding via HTTP redirects.
  *
- * The ubus client posts the router password (session.login) and the ubus
+ * The ubus client posts the router password (session login) and the ubus
  * session token (every other call) in the request body. Fetch follows
  * redirects by default, and a 307/308 redirect replays method and body at the
  * Location origin — so an endpoint that answers with a redirect could harvest

@@ -1,0 +1,14 @@
+config defaults
+	option input 'ACCEPT'
+	option output 'ACCEPT'
+	option forward 'REJECT'
+	option flow_offloading '0'
+
+config redirect 'redirect0'
+	option name 'HTTP Redirect'
+	option src 'wan'
+	option src_dport '80'
+	option dest 'lan'
+	option dest_ip '192.168.1.100'
+	option dest_port '80'
+	option target 'DNAT'

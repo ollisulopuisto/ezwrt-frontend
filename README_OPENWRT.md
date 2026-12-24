@@ -129,40 +129,39 @@ EZ-WRT sends after every commit. Without that permission, settings appear to
 save and then have no effect.
 
 
-## Verifying on real hardware
+## Verifying against OpenWrt
 
-Everything in EZ-WRT is currently tested against the mock server in
-`mock-server/`, which models UCI semantics (staged vs committed state, `uci set`
-failing on a missing section, an apply snapshot with a rollback timer). That
-proves the client sends the right calls and handles the right answers — it does
-**not** prove that the model matches rpcd, because both sides were written
-together.
+`npm run test:router` (needs Docker) builds the real `ubusd`, `rpcd` and
+`uhttpd` from pinned OpenWrt sources, installs the ACL from
+`scripts/openwrt-install.sh`, and runs two things against them: the client's
+contract tests and `scripts/verify-on-router.sh`. CI does the same on every pull
+request. The contract tests also run against `mock-server/` in `npm test`, so the
+mock cannot drift from the daemons it imitates.
+
+What that settles, and what it does not:
+
+| Question | Answer |
+| --- | --- |
+| Can a user cut off by their own change log in again and confirm? | Yes. While an apply is pending, rpcd gives the applying session back to whoever logs in as the same user (since 2018) |
+| Does `uci apply` see staged changes? | Yes, those of the same session |
+| Is the ACL sufficient, and does write-without-read work for `network`? | Yes to both |
+| Does an undone change stay undone? | Only if the session is dropped afterwards. rpcd stages the rejected edit again, so EZ-WRT logs in anew after every rollback |
+| Do services reload, do rules match, does WiFi come back? | **Not tested.** `network.interface`, `network.device`, `dhcp`, `system` and `service` are stand-ins in the container |
+
+**Still needs a router:** the last row, plus
+
+1. **Bedtime.** fw4's source supports `start_time`/`stop_time`, but the times may
+   be read as UTC. Check with `fw4 print | grep -i -A2 'meta hour'`.
+2. **The device list.** It comes from odhcpd (`dhcp ipv4leases`). Stock OpenWrt
+   serves IPv4 leases from dnsmasq, in which case that list may be empty.
+3. **adblock.** The option name comes from the package source; not run.
 
 **Planned setup:** clone this repo onto the always-on Mac Studio and run the dev
-server against a spare OpenWrt box on the LAN, once one is free. Until then the
-list below is open.
-
-Ranked by consequence if the assumption turns out to be wrong:
-
-1. **`uci confirm` from a *new* session.** Safe Apply assumes rpcd's pending-apply
-   state is daemon-global, so a user who is disconnected by their own change can
-   reconnect, log in again, and still confirm. If it is bound to the session that
-   called `uci apply`, every change that drops the connection would revert after
-   90 seconds and the feature would be worse than not having it.
-2. **`uci apply` picks up staged changes.** rpcd stages writes in a per-session
-   savedir; EZ-WRT deliberately does not commit before applying. If apply does not
-   see those changes, writes would silently do nothing.
-3. **ACL completeness.** Whether the `ubus.uci` method grants plus the per-config
-   `uci` grants are together sufficient for `apply`, `confirm` and `rollback`.
-4. **adblock schema.** EZ-WRT writes `adb_enabled` in `config adblock 'global'`
-   and reads the running state from `service list adblock`. The instance key in
-   that response is a guess (`instance1` in the mock).
-5. **fw4 time-based rules.** Bedtime writes `start_time`/`stop_time` on a firewall
-   rule; confirm fw4 on OpenWrt 25 honours them rather than ignoring them.
+server against a spare OpenWrt box on the LAN, once one is free.
 
 ### Running the checks
 
-`scripts/verify-on-router.sh` answers questions 1-4 automatically. Run it from
+`scripts/verify-on-router.sh` repeats the checks on a real router. Run it from
 your workstation, not on the router: it goes through HTTP -> uhttpd -> rpcd, so
 it exercises the session and ACL layers that a local `ubus call` bypasses.
 
@@ -174,10 +173,6 @@ It prints PASS/FAIL per check and exits non-zero if anything failed. It takes
 about a minute, because two checks wait out a real rollback timer. It creates a
 disabled firewall rule named `ezwrt_verify`, applies it, and deletes it again;
 the rule has no src/dest and `enabled='0'`, so it never matches traffic.
-
-Note that running it against `mock-server/` passes by construction — the mock
-issues one fixed session id, so the reconnect-and-confirm check cannot fail
-there. Only real hardware answers that one.
 
 Useful commands to run on the box while checking these:
 
