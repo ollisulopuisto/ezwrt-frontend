@@ -80,7 +80,7 @@ OBJ(iface, "network.interface", M("status"), M("up"), M("down"));
 OBJ(netdev, "network.device", M("status"));
 OBJ(dhcp, "dhcp", M("ipv4leases"));
 OBJ(sys, "system", M("info"), M("reboot"));
-OBJ(svc, "service", M("list"), M("event"));
+OBJ(svc, "service", M("event"));
 
 int main(void)
 {

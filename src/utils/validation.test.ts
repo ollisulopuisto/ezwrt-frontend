@@ -234,9 +234,17 @@ describe('isValidRouterEndpoint', () => {
     expect(isValidRouterEndpoint('gateway')).toBe(true);
   });
 
-  it('rejects schemes, URLs, paths, traversal, credentials, or fragments', () => {
+  it('accepts https:// so the password need not cross the network in the clear', () => {
+    expect(isValidRouterEndpoint('https://192.168.1.1')).toBe(true);
+    expect(isValidRouterEndpoint('https://router.lan:8443')).toBe(true);
+  });
+
+  it('rejects other schemes, URLs, paths, traversal, credentials, or fragments', () => {
     expect(isValidRouterEndpoint('http://192.168.1.1')).toBe(false);
-    expect(isValidRouterEndpoint('https://router.local')).toBe(false);
+    expect(isValidRouterEndpoint('https://router.local/')).toBe(false);
+    expect(isValidRouterEndpoint('https://admin:pass@router.local')).toBe(false);
+    expect(isValidRouterEndpoint('https://https://router.local')).toBe(false);
+    expect(isValidRouterEndpoint('https://')).toBe(false);
     expect(isValidRouterEndpoint('192.168.1.1/ubus')).toBe(false);
     expect(isValidRouterEndpoint('192.168.1.1/../admin')).toBe(false);
     expect(isValidRouterEndpoint('admin:pass@192.168.1.1')).toBe(false);

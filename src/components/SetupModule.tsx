@@ -37,7 +37,7 @@ export const SetupModule: React.FC = () => {
         <input 
           value={ip} 
           onChange={(e) => setIp(e.target.value)} 
-          placeholder="Router IP (e.g. 192.168.1.1)" 
+          placeholder="Router IP (e.g. 192.168.1.1 or https://192.168.1.1)" 
         />
         <input 
           value={user} 

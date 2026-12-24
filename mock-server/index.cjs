@@ -214,10 +214,12 @@ const services = {
   uci: Object.fromEntries(Object.entries(uci).map(([method, run]) => [method, (args, session, sid) => {
     const scope = ['get', 'changes'].includes(method) ? 'read' : 'write';
     if (args.config && !ACL[scope].uci.includes(args.config)) return [PERMISSION_DENIED];
+    // "__proto__" would reach Object.prototype through the plain objects here.
+    if ([args.section, args.name, args.option].some((name) => String(name) in Object.prototype)) return [INVALID_ARGUMENT];
     if (!args.config && !['apply', 'confirm', 'rollback'].includes(method)) return [INVALID_ARGUMENT];
     return run(session, args, sid);
   }])),
-  service: { list: () => [OK, {}], event: () => [OK] },
+  service: { event: () => [OK] },
   'network.interface': {
     status({ interface: name }) {
       if (name === 'wan') return [OK, { up: true, device: 'eth1', l3_device: 'eth1', uptime: uptimeSeconds() }];

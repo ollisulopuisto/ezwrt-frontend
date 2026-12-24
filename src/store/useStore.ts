@@ -336,9 +336,12 @@ export const useStore = create<AppState>((set, get) => {
       if (import.meta.env.PROD) {
         // When the app is served by the router itself, stay on the same origin so
         // the request needs no CORS exemption (and survives an https front-end).
-        const host = typeof window !== 'undefined' ? window.location.hostname : '';
-        const sameOrigin = !!host && host === routerIp.split(':')[0];
-        ubusClient.setBaseUrl(sameOrigin ? '/ubus' : `http://${routerIp}/ubus`);
+        // Not when that would quietly turn a requested https into plain http.
+        const page = typeof window !== 'undefined' ? window.location : null;
+        const https = routerIp.startsWith('https://');
+        const host = routerIp.replace('https://', '').split(':')[0];
+        const sameOrigin = page?.hostname === host && (!https || page.protocol === 'https:');
+        ubusClient.setBaseUrl(sameOrigin ? '/ubus' : `${https ? '' : 'http://'}${routerIp}/ubus`);
       }
       ubusClient.setCredentials(routerUser, routerPass);
 
@@ -607,7 +610,7 @@ export const useStore = create<AppState>((set, get) => {
       // Security: Validate the router endpoint shape (host or host:port) to prevent
       // malformed URLs, SSRF, scheme injection, or request hijacking.
       if (!isValidRouterEndpoint(ip)) {
-        set({ error: `Invalid router endpoint format: "${ip}". Expected host or host:port.` });
+        set({ error: `Invalid router endpoint format: "${ip}". Expected host, host:port or https://host.` });
         return;
       }
       localStorage.setItem('routerIp', ip);

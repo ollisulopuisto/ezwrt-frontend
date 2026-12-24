@@ -75,7 +75,7 @@ describe('isValidRouterEndpoint fuzz', () => {
   it('rejects explicit SSRF and injection payloads', () => {
     const payloads = [
       'http://192.168.1.1',
-      'https://router.local',
+      'https://router.local/evil',
       '192.168.1.1/ubus',
       '192.168.1.1/../admin',
       'admin:pass@192.168.1.1',

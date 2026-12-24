@@ -4,6 +4,9 @@ EZ-WRT is a lightweight, smartphone-friendly frontend for OpenWrt 25.
 
 ## 1. On-Device Setup (OpenWrt)
 
+Set a strong root password first (`passwd`). A fresh OpenWrt has none and
+accepts any, which would let any website you visit take over the router.
+
 Ensure your router has the necessary RPC components:
 ```bash
 apk add uhttpd uhttpd-mod-ubus rpcd
@@ -15,11 +18,10 @@ Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json`:
   "ezwrt": {
     "description": "EZ-WRT Access",
     "read": {
-      "uci": [ "wireless", "adblock", "network", "firewall", "dhcp" ],
+      "uci": [ "wireless", "adblock", "firewall", "sqm" ],
       "ubus": {
         "session": [ "access" ],
         "uci": [ "get", "changes" ],
-        "service": [ "list" ],
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
@@ -50,7 +52,8 @@ Restart services: `/etc/init.d/rpcd restart && /etc/init.d/uhttpd restart`.
 
 ## 2. Using the Web App
 1. Open the hosted URL or your local build.
-2. In the "Router Connection" module, enter your router's IP (e.g., `192.168.1.1`).
+2. In the "Router Connection" module, enter your router's IP (e.g., `192.168.1.1`, or
+   `https://192.168.1.1` if it has a certificate your device trusts).
 3. Enter your router's `root` credentials.
 4. Click "Update & Connect".
 

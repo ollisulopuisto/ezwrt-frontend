@@ -2,6 +2,18 @@
 
 To use the EZ-WRT frontend with your OpenWrt 25 device, you need to configure `rpcd` and `uhttpd`.
 
+## First: set a strong root password
+
+On the router, run `passwd`. This is not optional:
+
+- A fresh OpenWrt has no root password, and then accepts any. The phone app and
+  local development need `ubus_cors`, which also lets every website you visit
+  send login requests to the router. Together, that hands them root.
+- OpenWrt does not limit login attempts, so a weak password can be guessed.
+  Use a long one that you use nowhere else.
+
+The installer refuses to run while root has no password.
+
 ## Quick Install (Recommended)
 
 Connect to your router via SSH and run this single command:
@@ -11,6 +23,10 @@ wget -qO- https://raw.githubusercontent.com/ollisulopuisto/ezwrt-frontend/main/s
 ```
 
 This will automatically install the required packages, configure RPCD permissions, and restart services.
+
+If you will only open EZ-WRT from the router itself, not from the phone app or
+another computer, keep websites out altogether by ending the command with
+`| EZWRT_CORS=0 sh`.
 
 ---
 
@@ -31,11 +47,10 @@ Create a new ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant the fronten
   "ezwrt": {
     "description": "EZ-WRT Access",
     "read": {
-      "uci": [ "wireless", "adblock", "firewall", "dhcp", "sqm" ],
+      "uci": [ "wireless", "adblock", "firewall", "sqm" ],
       "ubus": {
         "session": [ "access" ],
         "uci": [ "get", "changes" ],
-        "service": [ "list" ],
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
@@ -57,7 +72,9 @@ Create a new ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant the fronten
 
 ### 3. Enable the ubus HTTP bridge
 `ubus_cors` is required when the app is not served by the router itself (phone
-app or dev machine); browsers block cross-origin ubus calls otherwise.
+app or dev machine); browsers block cross-origin ubus calls otherwise. Leave it
+out if you only open the app from the router, and never set it on a router
+without a root password.
 ```bash
 uci set uhttpd.main.ubus_prefix='/ubus'
 uci set uhttpd.main.ubus_cors='1'
@@ -97,11 +114,21 @@ Open `http://<YOUR_ROUTER_IP>/ezwrt/` (or run the app from your workstation),
 then enter your router's IP and `root` credentials in the "Router Connection"
 module.
 
+Plain `http` sends the password unencrypted over your network. If the router has
+HTTPS, enter `https://<YOUR_ROUTER_IP>` instead. The device must trust the
+router's certificate. OpenWrt's own is self-signed: in a browser, open the
+router's page once and accept it. The phone app cannot accept one that way, so
+there the certificate has to be trusted by the phone.
+
 ## Why `network` is write-only
 `/etc/config/network` holds WireGuard private keys. EZ-WRT writes that config
 (the VPN toggle) but never reads it — interface state comes from
-`network.interface status` — so the ACL grants `network` under `write` only and
-a stolen session token cannot exfiltrate the keys. `verify-on-router.sh`
+`network.interface status` — so the ACL grants `network` under `write` only.
+
+This protects the keys only on a router without LuCI. rpcd gives a `root` login
+the permissions of every installed app, and LuCI's include reading all of
+`/etc/config`. There, treat a stolen session as able to read the keys.
+`verify-on-router.sh`
 checks that rpcd honours a write-without-read grant; if your rpcd denies the
 VPN toggle, re-add `"network"` to the `read.uci` list and please open an issue.
 
