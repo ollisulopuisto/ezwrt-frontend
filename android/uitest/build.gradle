@@ -1,0 +1,18 @@
+// Drives the installed app from outside its process, so that it can test the
+// minified release build as it is. Install the app before running it.
+apply plugin: 'com.android.library'
+
+android {
+    namespace = "com.ezwrt.uitest"
+    compileSdk = rootProject.ext.compileSdkVersion
+    defaultConfig {
+        minSdkVersion rootProject.ext.minSdkVersion
+        testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
+    }
+}
+
+dependencies {
+    androidTestImplementation "androidx.test.ext:junit:$rootProject.ext.androidxJunitVersion"
+    androidTestImplementation "androidx.test:runner:$rootProject.ext.androidxTestRunnerVersion"
+    androidTestImplementation "androidx.test.uiautomator:uiautomator:$rootProject.ext.androidxUiAutomatorVersion"
+}

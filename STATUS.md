@@ -71,8 +71,8 @@ IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
 
 - The Android app could not reach an `http://` router: its page came from `https://localhost`, and the WebView blocks http requests from there. It now uses `http://localhost`.
 - On Android 17 the app also asks for access to the local network, which that version blocks by default.
-- CI logs in to the mock router from the debug app in an emulator, on Android 14 and 17.
-- OPEN: not tried on a phone, and the minified release build has not been launched.
+- CI logs in to the mock router from the minified release build in an emulator, on Android 14 and 17. The test drives the app from outside (`android/uitest`), so the build is tested as it is, apart from a throwaway signature.
+- OPEN: not tried on a phone.
 
 ## Capacitor 9 migration - 2026-12-22
 
@@ -81,7 +81,7 @@ IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
 - Development and CI need Node 24, because the Capacitor CLI refuses older versions.
 - `@typescript/native` moved from 7.0 to 7.1, which typescript-eslint requires. The mismatch made Dependabot write lockfiles that `npm ci` rejects (PRs #79 and #81).
 - New `native.yml` workflow compiles Android (debug and release) and iOS (simulator). Compiling is all it proves.
-- OPEN: neither app has been launched on a phone or simulator since the migration. Check that nothing sits under the status or navigation bar, and that the minified Android release can log in to a router.
+- OPEN: neither app has been launched on a phone or simulator since the migration. Check that nothing sits under the status or navigation bar.
 
 ## Dependency updates - 2026-12-22
 
@@ -239,8 +239,8 @@ all four with yes. Left:
    serves IPv4 leases. If it is empty, `luci-rpc getDHCPLeases` is the likely fix.
 4. **adblock** with the package installed.
 
-Also unverified: either app on a **physical phone**. CI proves the debug builds
-can connect, in an emulator and a simulator.
+Also unverified: either app on a **physical phone**. CI proves the Android
+release build and the iOS debug build can connect, in an emulator and a simulator.
 
 ---
 

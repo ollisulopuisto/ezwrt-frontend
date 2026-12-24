@@ -1,3 +1,4 @@
 include ':app'
+include ':uitest'
 
 apply from: 'capacitor.settings.gradle'

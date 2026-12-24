@@ -88,12 +88,24 @@ jobs:
         done
         tail -50 emulator.log
         exit 1
+    # The minified build is the one people would install. The repository has no
+    # signing key, and Android refuses unsigned apps, so use a throwaway one.
+    - name: Install the release build
+      working-directory: android
+      run: |
+        ./gradlew :app:assembleRelease
+        keytool -genkeypair -keystore "$RUNNER_TEMP/test.jks" -storepass throwaway \
+          -alias test -keyalg RSA -dname CN=test
+        "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/apksigner" sign \
+          --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:throwaway \
+          --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
+        "$ANDROID_HOME/platform-tools/adb" install "$RUNNER_TEMP/app.apk"
     - name: Log in from the app
       run: |
-        node mock-server/index.cjs >mock.log 2>&1 &
-        (cd android && ./gradlew :app:connectedDebugAndroidTest) || {
-          echo "--- requests the mock router saw:"; cat mock.log
-          "$ANDROID_HOME/platform-tools/adb" logcat -d | grep -iE 'chromium|Capacitor|ConnectTest' | tail -40
+        node mock-server/index.cjs &
+        (cd android && ./gradlew :uitest:connectedDebugAndroidTest) || {
+          "$ANDROID_HOME/platform-tools/adb" logcat -d \
+            | grep -E 'AndroidRuntime|chromium|Capacitor|TestRunner' | tail -200
           exit 1
         }
 
