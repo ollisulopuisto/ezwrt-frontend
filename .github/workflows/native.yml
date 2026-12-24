@@ -114,7 +114,25 @@ jobs:
         xcodebuild -version
         xcodebuild -project App.xcodeproj -scheme App -configuration Debug \
           -destination 'generic/platform=iOS Simulator' -derivedDataPath build \
-          CODE_SIGNING_ALLOWED=NO build
+          CODE_SIGN_IDENTITY=- build-for-testing
+    - name: Log in from the app
+      run: |
+        HOST=0.0.0.0 node mock-server/index.cjs &
+        # By address and by name, because iOS has separate rules for them.
+        # Not 127.0.0.1, which no phone would use.
+        ADDRESS=$(ipconfig getifaddr en0)
+        echo "$ADDRESS openwrt.lan" | sudo tee -a /etc/hosts
+        DEVICE=$(xcrun simctl list devices available | grep iPhone | grep -oE '[0-9A-F-]{36}' | head -1)
+        xcrun simctl bootstatus "$DEVICE" -b
+        FAILED=
+        for ROUTER in "$ADDRESS:3001" openwrt.lan:3001; do
+          curl -sS --retry 5 --retry-connrefused -o /dev/null "http://$ROUTER/ubus"
+          xcrun simctl uninstall "$DEVICE" com.ezwrt.app
+          TEST_RUNNER_ROUTER="$ROUTER" xcodebuild -project ios/App/App.xcodeproj -scheme App \
+            -destination "id=$DEVICE" -derivedDataPath ios/App/build test-without-building \
+            && echo "RESULT $ROUTER passed" || { echo "RESULT $ROUTER failed"; FAILED=1; }
+        done
+        test -z "$FAILED"
     - name: Launch it and check the stored password stays out of backups
       working-directory: ios/App
       run: |
