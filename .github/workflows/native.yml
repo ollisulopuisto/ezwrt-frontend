@@ -67,6 +67,9 @@ jobs:
       run: |
         sudo chmod 666 /dev/kvm
         BIN="$ANDROID_HOME/cmdline-tools/latest/bin"
+        # avdmanager and the emulator disagree on the default.
+        export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+        mkdir -p "$ANDROID_AVD_HOME"
         # Newer images carry a minor version (android-37.0) or a page size.
         IMAGE=$("$BIN/sdkmanager" --list 2>/dev/null \
           | grep -oE 'system-images;android-${{ matrix.api }}(\.0)?;google_apis(_ps16k)?;x86_64' | sort -u | head -1)
@@ -76,8 +79,15 @@ jobs:
         echo no | "$BIN/avdmanager" create avd -n test -k "$IMAGE" -d pixel_6
         nohup "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-boot-anim \
           -no-snapshot -gpu swiftshader_indirect >emulator.log 2>&1 &
-        timeout 600 "$ANDROID_HOME/platform-tools/adb" wait-for-device shell \
-          'until [ "$(getprop sys.boot_completed)" = 1 ]; do sleep 2; done' || { tail -50 emulator.log; exit 1; }
+        EMULATOR=$!
+        for _ in $(seq 150); do
+          kill -0 $EMULATOR || break
+          BOOTED=$(timeout 10 "$ANDROID_HOME/platform-tools/adb" shell getprop sys.boot_completed 2>/dev/null || true)
+          [ "$BOOTED" = 1 ] && exit 0
+          sleep 2
+        done
+        tail -50 emulator.log
+        exit 1
     - name: Log in from the app
       run: |
         node mock-server/index.cjs >mock.log 2>&1 &
