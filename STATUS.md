@@ -60,6 +60,13 @@ their own; they do now.
 OPEN: no physical router yet. The device list may be empty where dnsmasq serves
 IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
 
+## iOS connection - 2026-12-24
+
+- CI logs in to the mock router from the iOS app in a simulator, by IP address and as `openwrt.lan`.
+- The address worked. The name did not: iOS allows plain http to IP addresses, single-word names and `.local`, but not `.lan`, OpenWrt's default domain. `Info.plist` now allows `.lan` too.
+- A router under any other domain needs its IP address or `https://`.
+- OPEN: a simulator never asks for local network access, so that prompt is untested.
+
 ## Android connection - 2026-12-24
 
 - The Android app could not reach an `http://` router: its page came from `https://localhost`, and the WebView blocks http requests from there. It now uses `http://localhost`.
@@ -187,7 +194,7 @@ run `scripts/verify-on-router.sh`. See "Verifying on real hardware" in
 | Installer no longer claims the app is installed; optional `EZWRT_DIST_URL` | REASONED | |
 | Tarball install verified by SHA-256, rejects path traversal, stages before swapping | Verified | `scripts/test-openwrt-install.sh`, run in CI — the archive is unpacked as root |
 | Android app reaches an http router | Verified in CI | Emulator, against the mock server |
-| iOS app reaches an http router | OPEN | ATS config written; CI launches the app but does not connect |
+| iOS app reaches an http router | Verified in CI | Simulator, against the mock server, by IP address and `.lan` name |
 | CI on Node 22, `npm ci`, `npm test` | Verified in CI | Vite 7 needs ^20.19 \|\| >=22.12 |
 | Calendar versioning tracks the real date | Verified | Was pinned to `26.2.x`; produced `26.8.0` on the next commit |
 | Tests typechecked in their own tsconfig project | Verified | |
@@ -232,8 +239,8 @@ all four with yes. Left:
    serves IPv4 leases. If it is empty, `luci-rpc getDHCPLeases` is the likely fix.
 4. **adblock** with the package installed.
 
-Also unverified: the **iOS app** connecting to a router, and either app on a
-physical phone. CI proves the Android debug app can, in an emulator.
+Also unverified: either app on a **physical phone**. CI proves the debug builds
+can connect, in an emulator and a simulator.
 
 ---
 

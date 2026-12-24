@@ -190,6 +190,9 @@ Node.js 24+, and for Android also JDK 21 and Android SDK 37.
         npx cap open android
         ```
 
+The iOS app reaches a plain `http` router by IP address, or by a single-word,
+`.local` or `.lan` name. For any other name, use the IP address or `https://`.
+
 ### 4. Customizing the Theme
 
 Edit `src/styles/main.css` and modify the `:root` variables to change colors, fonts, and the overall look of the application:
