@@ -52,7 +52,7 @@ public class ConnectTest {
     /** Scrolls down and up again until that many matches are on screen. */
     private List<UiObject2> scrollTo(BySelector selector, int count) throws Exception {
         long deadline = SystemClock.elapsedRealtime() + 60_000;
-        int x = device.getDisplayWidth() / 2, top = device.getDisplayHeight() / 3, bottom = top * 2;
+        int x = device.getDisplayWidth() / 2, top = device.getDisplayHeight() / 5, bottom = top * 4;
         for (int swipes = 0; SystemClock.elapsedRealtime() < deadline; swipes++) {
             device.wait(Until.hasObject(selector), 2_000);
             List<UiObject2> found = device.findObjects(selector);
