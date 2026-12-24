@@ -181,7 +181,7 @@ head1 "2. Dashboard reads (ACL coverage)"
 check "uci get wireless" "$(call "$SESSION" uci.get '"config":"wireless"')"
 check "uci get firewall" "$(call "$SESSION" uci.get '"config":"firewall"')"
 check "system info" "$(call "$SESSION" system.info '')"
-check "dhcp ipv4leases" "$(call "$SESSION" dhcp.ipv4leases '')"
+check "luci-rpc getDHCPLeases (device list)" "$(call "$SESSION" luci-rpc.getDHCPLeases '"family":4')"
 
 WAN=$(call "$SESSION" network.interface.status '"interface":"wan"')
 if [ "$(code_of "$WAN")" = "0" ]; then

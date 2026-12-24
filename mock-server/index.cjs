@@ -242,6 +242,14 @@ const services = {
     info: () => [OK, { uptime: uptimeSeconds(), load: [7864, 5242, 3276] }],
     reboot() { startTime = Date.now(); return [OK]; }
   },
+  // rpcd-mod-luci: MACs in capitals, and no hostname when there is none.
+  'luci-rpc': {
+    getDHCPLeases: () => [OK, { dhcp_leases: [
+      { expires: 3600, hostname: 'Dads-iPhone', macaddr: '00:11:22:33:44:55', ipaddr: '192.168.1.121' },
+      { expires: 3600, macaddr: 'AA:BB:CC:DD:EE:FF', ipaddr: '192.168.1.142' },
+      { expires: 3600, hostname: 'Kids-PlayStation', macaddr: '11:22:33:44:55:66', ipaddr: '192.168.1.189' }
+    ] }]
+  },
   // odhcpd: bare hex MACs, and the IP is called `address`.
   dhcp: {
     ipv4leases: () => [OK, { interface: { 'br-lan': { leases: [

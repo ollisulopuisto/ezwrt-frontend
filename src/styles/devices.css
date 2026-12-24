@@ -110,3 +110,64 @@
   width: auto;
   margin-bottom: 0;
 }
+
+.input-group span {
+  font-size: 0.8rem;
+  color: var(--text-muted);
+}
+
+.device-list > .device-expanded {
+  border-top: 0;
+  padding: 0;
+}
+
+.day-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.day-chip {
+  width: auto;
+  margin: 0;
+  padding: 6px 10px;
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 0.8rem;
+}
+
+.day-chip.on {
+  background: var(--bedtime-color);
+  border-color: var(--bedtime-color);
+  color: var(--card-bg);
+}
+
+.person-name {
+  gap: 10px;
+  margin-bottom: 10px;
+}
+
+.person-option {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 0;
+}
+
+.person-option input {
+  width: auto;
+  margin: 0;
+}
+
+.person-bedtime {
+  margin-top: 8px;
+}
+
+.form-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}

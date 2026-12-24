@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DEFAULT_BEDTIME } from '../utils/people';
 
 class LocalStorageMock {
   private store = new Map<string, string>();
@@ -51,7 +52,9 @@ const makeClient = () => ({
   toggleVpn: vi.fn().mockResolvedValue(undefined),
   setInterfaceUp: vi.fn().mockResolvedValue(undefined),
   toggleDeviceInternet: vi.fn().mockResolvedValue(undefined),
-  setDeviceSchedule: vi.fn().mockResolvedValue(undefined),
+  setDeviceBedtime: vi.fn().mockResolvedValue(undefined),
+  savePerson: vi.fn().mockResolvedValue(undefined),
+  deletePerson: vi.fn().mockResolvedValue(undefined),
   addFirewallRule: vi.fn().mockResolvedValue(undefined),
   reboot: vi.fn().mockResolvedValue(undefined),
 });
@@ -693,17 +696,31 @@ describe('apply with rollback', () => {
     expect(useStore.getState().error).toMatch(/Invalid MAC address/i);
   });
 
-  it('rejects setDeviceSchedule with invalid MAC or times without calling ubusClient', async () => {
+  it('rejects setDeviceBedtime with invalid MAC or times without calling ubusClient', async () => {
     const client = makeClient();
     const { useStore } = await loadStore(client);
 
-    await useStore.getState().setDeviceSchedule('invalid-mac', '21:00', '07:00', true);
+    await useStore.getState().setDeviceBedtime('invalid-mac', DEFAULT_BEDTIME);
     expect(client.applyChanges).not.toHaveBeenCalled();
     expect(useStore.getState().error).toMatch(/Invalid MAC address/i);
 
-    await useStore.getState().setDeviceSchedule('00:11:22:33:44:55', '25:00', '07:00', true);
+    await useStore.getState().setDeviceBedtime('00:11:22:33:44:55', { ...DEFAULT_BEDTIME, start: '25:00' });
     expect(client.applyChanges).not.toHaveBeenCalled();
-    expect(useStore.getState().error).toMatch(/Invalid bedtime schedule time format/i);
+    expect(useStore.getState().error).toMatch(/Invalid bedtime/);
+  });
+
+  it('explains what is missing instead of saving an incomplete person', async () => {
+    const client = makeClient();
+    const { useStore } = await loadStore(client);
+    const person = { id: 'a', name: 'Emma', macs: ['00:11:22:33:44:55'], paused: false, bedtime: null };
+    for (const [wrong, message] of [
+      [{ name: ' ' }, /name/], [{ macs: [] }, /at least one device/],
+      [{ bedtime: { ...DEFAULT_BEDTIME, days: [] } }, /at least one day/],
+    ] as const) {
+      await useStore.getState().savePerson({ ...person, ...wrong } as typeof person);
+      expect(useStore.getState().error).toMatch(message);
+    }
+    expect(client.savePerson).not.toHaveBeenCalled();
   });
 
   it('rejects updateWifi with an invalid section name without calling ubusClient', async () => {
@@ -726,10 +743,13 @@ describe('router actions', () => {
 
   it('stages each change in its own config with the values the user chose', async () => {
     const forward = { name: 'NAS', src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80' };
+    const emma = { id: 'a', name: 'Emma', macs: [MAC], paused: true, bedtime: DEFAULT_BEDTIME };
     type Store = Awaited<ReturnType<typeof loadStore>>['useStore'];
     const cases: [(store: Store) => Promise<void>, keyof Client, unknown[], string][] = [
       [(s) => s.getState().toggleDeviceInternet(MAC, true), 'toggleDeviceInternet', [MAC, true], 'firewall'],
-      [(s) => s.getState().setDeviceSchedule(MAC, '21:00', '07:00', true), 'setDeviceSchedule', [MAC, '21:00', '07:00', true], 'firewall'],
+      [(s) => s.getState().setDeviceBedtime(MAC, DEFAULT_BEDTIME), 'setDeviceBedtime', [MAC, DEFAULT_BEDTIME], 'firewall'],
+      [(s) => s.getState().savePerson({ ...emma, name: ' Emma ' }), 'savePerson', [emma], 'firewall'],
+      [(s) => s.getState().deletePerson(emma), 'deletePerson', ['a'], 'firewall'],
       [(s) => s.getState().addFirewallRule(forward), 'addFirewallRule', [forward], 'firewall'],
       [(s) => s.getState().toggleVpn(), 'toggleVpn', [true, 'wg0'], 'network'],
       [(s) => s.getState().toggleAdblock(), 'setAdblockEnabled', [false], 'adblock'],

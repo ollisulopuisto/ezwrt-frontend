@@ -18,8 +18,10 @@ import {
   isValidMacAddress,
   isValidTimeString,
   isValidUciSection,
+  isValidPersonName,
   type PortForwardRuleInput,
 } from '../utils/validation';
+import { describeBedtime, type Bedtime, type Person } from '../utils/people';
 
 /**
  * A change is applied with a rollback timer: if the user cannot confirm it —
@@ -177,6 +179,15 @@ export const readSqmActive = (values: UciValues | null | undefined): boolean =>
     (conf: UciSection) => conf?.['.type'] === 'queue' && isEnabled(conf?.enabled)
   );
 
+const bedtimeProblem = (bedtime: Bedtime | null): string | null => {
+  if (!bedtime) return null;
+  const { start, stop, days } = bedtime;
+  if (!isValidTimeString(start) || !isValidTimeString(stop) || start === stop) {
+    return `Invalid bedtime: starts "${start}", stops "${stop}". Give two different times.`;
+  }
+  return days.length ? null : 'Pick at least one day for the bedtime.';
+};
+
 /** Optional data: a missing service must not take the whole dashboard down. */
 const optional = async <T,>(call: () => Promise<T>, fallback: T): Promise<T> => {
   try {
@@ -223,7 +234,9 @@ interface AppState {
   toggleGuestWifi: () => Promise<void>;
   setFlowOffloading: (enabled: boolean) => Promise<void>;
   toggleDeviceInternet: (mac: string, block: boolean) => Promise<void>;
-  setDeviceSchedule: (mac: string, startTime: string, stopTime: string, enabled: boolean) => Promise<void>;
+  setDeviceBedtime: (mac: string, bedtime: Bedtime | null) => Promise<void>;
+  savePerson: (person: Person) => Promise<void>;
+  deletePerson: (person: Person) => Promise<void>;
   toggleVpn: () => Promise<void>;
   saveSettingsBackup: () => void;
   restoreSettingsBackup: () => Promise<void>;
@@ -533,23 +546,43 @@ export const useStore = create<AppState>((set, get) => {
       );
     },
 
-    setDeviceSchedule: async (mac: string, startTime: string, stopTime: string, enabled: boolean) => {
-      // Validate MAC address and bedtime schedule parameters before staging firewall change
+    setDeviceBedtime: async (mac: string, bedtime: Bedtime | null) => {
       if (!isValidMacAddress(mac)) {
         set({ error: `Invalid MAC address: "${mac}"` });
         return;
       }
-      if (enabled && (!isValidTimeString(startTime) || !isValidTimeString(stopTime))) {
-        set({
-          error: `Invalid bedtime schedule time format: starts "${startTime}", stops "${stopTime}" (must be HH:MM)`,
-        });
+      const problem = bedtimeProblem(bedtime);
+      if (problem) {
+        set({ error: problem });
         return;
       }
       await runChange(
         'firewall',
-        enabled ? `Bedtime ${startTime}-${stopTime} for ${mac}` : `Bedtime disabled for ${mac}`,
-        () => ubusClient.setDeviceSchedule(mac, startTime, stopTime, enabled)
+        bedtime ? `Bedtime ${describeBedtime(bedtime)} for ${mac}` : `Bedtime disabled for ${mac}`,
+        () => ubusClient.setDeviceBedtime(mac, bedtime)
       );
+    },
+
+    savePerson: async (person: Person) => {
+      const name = person.name.trim();
+      const problem = !isValidPersonName(name)
+        ? 'Give the person a name of up to 32 letters, numbers, spaces, dots or dashes.'
+        : !person.macs.length || !person.macs.every(isValidMacAddress)
+          ? 'Pick at least one device for this person.'
+          : bedtimeProblem(person.bedtime);
+      if (problem) {
+        set({ error: problem });
+        return;
+      }
+      await runChange(
+        'firewall',
+        `${name} saved${person.paused ? ', internet paused' : ''}`,
+        () => ubusClient.savePerson({ ...person, name })
+      );
+    },
+
+    deletePerson: async (person: Person) => {
+      await runChange('firewall', `${person.name} removed`, () => ubusClient.deletePerson(person.id));
     },
 
     setFlowOffloading: async (enabled: boolean) => {

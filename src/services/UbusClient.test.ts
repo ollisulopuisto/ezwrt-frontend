@@ -1,4 +1,5 @@
 import { afterAll, describe, it, expect, beforeEach, vi } from 'vitest';
+import { DAYS, DEFAULT_BEDTIME } from '../utils/people';
 
 const mockFetch = vi.fn();
 vi.stubGlobal('fetch', mockFetch);
@@ -120,7 +121,7 @@ describe('UbusClient', () => {
     const client = await loadClient();
     queue(LOGIN_OK, { error: { code: -32000, message: 'Object not found' } });
 
-    await expect(client.getDevices()).rejects.toMatchObject({ code: METHOD_NOT_FOUND });
+    await expect(client.getSqmConfig()).rejects.toMatchObject({ code: METHOD_NOT_FOUND });
   });
 
   it('should refuse to apply half a change when the session expired mid-way', async () => {
@@ -131,9 +132,33 @@ describe('UbusClient', () => {
     await expect(client.setWifiConfig('default_radio1', { ssid: 'B' })).rejects.toThrow(/session expired/);
   });
 
+  it('should list the leases of dnsmasq through LuCI, with MACs in lower case', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK, { dhcp_leases: [
+      { expires: 60, hostname: 'Phone', macaddr: 'AA:BB:CC:00:00:01', ipaddr: '10.0.0.2' },
+      { expires: 60, ipaddr: '10.0.0.3' },
+    ] }]);
+
+    await expect(client.getDevices()).resolves.toEqual([
+      { ip: '10.0.0.2', mac: 'aa:bb:cc:00:00:01', hostname: 'Phone' },
+    ]);
+    expect(requests()[1].method).toBe('luci-rpc.getDHCPLeases');
+  });
+
+  it('should ask LuCI only once on a router where it is not allowed', async () => {
+    const client = await loadClient();
+    const leases = [OK, { interface: { 'br-lan': { leases: [{ mac: '001122334455', address: '10.0.0.2' }] } } }];
+    queue(LOGIN_OK, ACCESS_DENIED, LOGIN_OK, ACCESS_DENIED, leases, leases);
+
+    for (let poll = 0; poll < 2; poll++) {
+      expect(await client.getDevices()).toMatchObject([{ mac: '00:11:22:33:44:55' }]);
+    }
+    expect(requests().slice(-2).map((body) => body.method)).toEqual(['dhcp.ipv4leases', 'dhcp.ipv4leases']);
+  });
+
   it('should read leases from routers whose odhcpd uses the older table name', async () => {
     const client = await loadClient();
-    queue(LOGIN_OK, [OK, { device: { 'br-lan': { leases: [{ mac: '001122334455', address: '10.0.0.2' }] } } }]);
+    queue(LOGIN_OK, { error: { code: -32000, message: 'Object not found' } }, [OK, { device: { 'br-lan': { leases: [{ mac: '001122334455', address: '10.0.0.2' }] } } }]);
 
     await expect(client.getDevices()).resolves.toEqual([
       { ip: '10.0.0.2', mac: '00:11:22:33:44:55', hostname: '' },
@@ -196,20 +221,44 @@ describe('UbusClient', () => {
 
   it('should also cut running connections, for the same device and times', async () => {
     const client = await loadClient();
-    queue(LOGIN_OK, [OK], [OK]);
+    queue(LOGIN_OK, [OK], [OK], [NOT_FOUND], [NOT_FOUND]);
 
-    await client.setDeviceSchedule('00:11:22:33:44:55', '21:00', '07:00', true);
+    await client.setDeviceBedtime('00:11:22:33:44:55', { start: '21:00', stop: '07:00', days: DAYS });
 
     const [, reject, cut] = requests().map((body) => body.params.values);
     const shared = {
       src: 'lan', src_mac: '00:11:22:33:44:55', proto: 'all',
-      start_time: '21:00', stop_time: '07:00', enabled: '1',
+      start_time: '21:00', stop_time: '07:00', weekdays: 'Mon Tue Wed Thu Fri Sat Sun', enabled: '1',
     };
     expect(reject).toEqual({ ...shared, dest: 'wan', target: 'REJECT', name: 'Bedtime 00:11:22:33:44:55' });
     // Without this rule a running stream survives the pause (tested on fw4).
     expect(cut).toEqual({
       ...shared, target: 'NOTRACK', name: 'Bedtime 00:11:22:33:44:55 (running connections)',
     });
+  });
+
+  it('should split a night past midnight when it is not every day', async () => {
+    const client = await loadClient();
+    queue(LOGIN_OK, [OK], [OK], [OK], [OK]);
+
+    await client.setDeviceBedtime('00:11:22:33:44:55', { start: '21:00', stop: '07:00', days: ['Fri', 'Sun'] });
+
+    expect(requests().slice(1).map(({ params: { section, values } }) =>
+      [section, values.start_time, values.stop_time, values.weekdays])).toEqual([
+      ['bedtime_001122334455', '21:00', '23:59:59', 'Fri Sun'],
+      ['cut_bedtime_001122334455', '21:00', '23:59:59', 'Fri Sun'],
+      ['late_bedtime_001122334455', '00:00:00', '07:00', 'Mon Sat'],
+      ['cut_late_bedtime_001122334455', '00:00:00', '07:00', 'Mon Sat'],
+    ]);
+  });
+
+  it('should never write a person without a device, which would block everyone', async () => {
+    const client = await loadClient();
+    const person = { id: 'a', name: 'Emma', macs: ['00:11:22:33:44:55'], paused: true, bedtime: null };
+    for (const wrong of [{ macs: [] }, { macs: ['x'] }, { name: 'a" accept' }, { name: '' }, { id: '../x' }]) {
+      await expect(client.savePerson({ ...person, ...wrong })).rejects.toThrow(/needs a name/);
+    }
+    expect(mockFetch).not.toHaveBeenCalled();
   });
 
   it('should resume a device that was paused before the second rule existed', async () => {
@@ -430,19 +479,23 @@ describe('UbusClient', () => {
     await expect(client.toggleDeviceInternet('00:11:22:33:44:55; rm -rf /', false)).rejects.toThrow(/Invalid MAC address/);
   });
 
-  it('should reject invalid MAC addresses or times in setDeviceSchedule', async () => {
+  it('should reject invalid MAC addresses, times or days in setDeviceBedtime', async () => {
     const client = await loadClient();
     await expect(
-      client.setDeviceSchedule('invalid-mac', '21:00', '07:00', true)
+      client.setDeviceBedtime('invalid-mac', DEFAULT_BEDTIME)
     ).rejects.toThrow(/Invalid MAC address/);
 
     await expect(
-      client.setDeviceSchedule('00:11:22:33:44:55', '25:00', '07:00', true)
+      client.setDeviceBedtime('00:11:22:33:44:55', { ...DEFAULT_BEDTIME, start: '25:00' })
     ).rejects.toThrow(/Invalid bedtime schedule time format/);
 
     await expect(
-      client.setDeviceSchedule('00:11:22:33:44:55', '21:00', '7:00', true)
+      client.setDeviceBedtime('00:11:22:33:44:55', { ...DEFAULT_BEDTIME, stop: '7:00' })
     ).rejects.toThrow(/Invalid bedtime schedule time format/);
+
+    await expect(
+      client.setDeviceBedtime('00:11:22:33:44:55', { ...DEFAULT_BEDTIME, days: [] })
+    ).rejects.toThrow(/at least one day/);
   });
 
   it('should resolve the WAN device from the wan interface', async () => {

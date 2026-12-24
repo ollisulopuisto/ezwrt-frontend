@@ -6,6 +6,8 @@ import App from './App';
 import { AdblockModule } from './components/AdblockModule';
 import { ApplyBanner } from './components/ApplyBanner';
 import { DeviceModule } from './components/DeviceModule';
+import { PeopleModule } from './components/PeopleModule';
+import { DEFAULT_BEDTIME } from './utils/people';
 import { FirewallModule } from './components/FirewallModule';
 import { WiFiModule } from './components/WiFiModule';
 import { useStore } from './store/useStore';
@@ -151,9 +153,9 @@ describe('controls', () => {
 
   it('pauses, resumes and schedules the device on that row', async () => {
     const toggleDeviceInternet = vi.fn();
-    const setDeviceSchedule = vi.fn();
+    const setDeviceBedtime = vi.fn();
     useStore.setState({
-      toggleDeviceInternet, setDeviceSchedule,
+      toggleDeviceInternet, setDeviceBedtime,
       devices: [
         { hostname: 'Phone', ip: '192.168.1.2', mac: '00:11:22:33:44:55' },
         { hostname: '', ip: '192.168.1.3', mac: 'aa:bb:cc:dd:ee:ff' },
@@ -170,9 +172,66 @@ describe('controls', () => {
 
     await click(container.querySelector('.device-info')!);
     await click(button('Enable Bedtime'));
-    expect(setDeviceSchedule).toHaveBeenCalledWith(
-      '00:11:22:33:44:55', expect.stringMatching(/^\d\d:\d\d$/), expect.stringMatching(/^\d\d:\d\d$/), true
-    );
+    expect(setDeviceBedtime).toHaveBeenLastCalledWith('00:11:22:33:44:55', DEFAULT_BEDTIME);
+  });
+
+  it('shows a saved bedtime and lets the user change its days or turn it off', async () => {
+    const setDeviceBedtime = vi.fn();
+    useStore.setState({
+      setDeviceBedtime,
+      devices: [{ hostname: 'Phone', ip: '192.168.1.2', mac: '00:11:22:33:44:55' }],
+      firewallRules: {
+        bedtime_001122334455: { start_time: '22:30', stop_time: '23:59:59', weekdays: 'Fri Sat', enabled: '1' },
+        late_bedtime_001122334455: { start_time: '00:00:00', stop_time: '08:00', weekdays: 'Sat Sun', enabled: '1' },
+      },
+    });
+    await mount(<DeviceModule />);
+    expect(container.textContent).toContain('22:30-08:00 Fri Sat');
+
+    await click(container.querySelector('.device-info')!);
+    await click(button('Sat'));
+    await click(button('Save Bedtime'));
+    expect(setDeviceBedtime).toHaveBeenLastCalledWith('00:11:22:33:44:55', { start: '22:30', stop: '08:00', days: ['Fri'] });
+    await click(button('Disable Bedtime'));
+    expect(setDeviceBedtime).toHaveBeenLastCalledWith('00:11:22:33:44:55', null);
+  });
+
+  it('adds, pauses and removes a person', async () => {
+    const savePerson = vi.fn();
+    const deletePerson = vi.fn();
+    useStore.setState({
+      savePerson, deletePerson,
+      devices: [
+        { hostname: 'Tablet', ip: '192.168.1.2', mac: '00:11:22:33:44:55' },
+        { hostname: 'TV', ip: '192.168.1.3', mac: 'aa:bb:cc:dd:ee:ff' },
+      ],
+      firewallRules: {},
+    });
+    await mount(<><PeopleModule /><DeviceModule /></>);
+    await click(button('Add a person'));
+    expect(button('Save').disabled).toBe(true);
+    const name = container.querySelector<HTMLInputElement>('.person-name input')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(name, 'Emma');
+      name.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await click(container.querySelector('.person-option input')!);
+    await click(button('Save'));
+    const emma = { name: 'Emma', macs: ['00:11:22:33:44:55'], paused: false, bedtime: null };
+    expect(savePerson).toHaveBeenLastCalledWith({ id: expect.stringMatching(/^\w+$/), ...emma });
+
+    // A member that is away right now is still listed, by its address.
+    const rule = { name: 'Person Emma', src_mac: ['00:11:22:33:44:55', '99:99:99:99:99:99'], target: 'REJECT', enabled: '1' };
+    await act(async () => { useStore.setState({ firewallRules: { block_person_a: rule } }); });
+    expect(container.textContent).toContain('Tablet, 99:99:99:99:99:99');
+    expect(container.textContent).toContain('Paused with Emma');
+    await click(button('▶'));
+    expect(savePerson).toHaveBeenLastCalledWith({ id: 'a', ...emma, macs: rule.src_mac, paused: false });
+
+    vi.stubGlobal('confirm', () => true);
+    await click(container.querySelector('.people .device-info')!);
+    await click(button('Remove'));
+    expect(deletePerson).toHaveBeenCalledWith(expect.objectContaining({ id: 'a' }));
   });
 
   it('blocks further changes while one is unconfirmed', async () => {

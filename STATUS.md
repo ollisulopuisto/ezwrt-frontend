@@ -57,8 +57,16 @@ Lint is clean and enforced in CI. App polling, the WiFi, port forwarding and
 adblock modules, and the VPN, pause, schedule and reboot actions had no tests of
 their own; they do now.
 
-OPEN: no physical router yet. The device list may be empty where dnsmasq serves
-IPv4 leases, and bedtime may be read as UTC. See `README_OPENWRT.md`.
+OPEN: no physical router yet. Bedtime may be read as UTC. See `README_OPENWRT.md`.
+
+## People, weekdays and the device list - 2026-12-24
+
+Ideas from other projects, credited in `CREDITS.md`:
+
+- **People** (Router Home): devices grouped under a name, with one pause and one bedtime. A person is stored as the firewall rule that pauses them, switched off while not paused, so there is no extra config and every phone sees the same people.
+- **Bedtime weekdays** (Router Home). A night past midnight on some days only becomes two rules, because the firewall checks the day at the moment of the packet. The form now opens with the device's own saved times.
+- **Device list** from LuCI's `rpcd-mod-luci`. Stock OpenWrt serves IPv4 with dnsmasq, whose leases odhcpd does not know, so the list could stay empty. **Existing routers need the installer run again** for the package and the permission; until then the old source is used.
+- Tested: the stored rules against real rpcd, and by hand that a person's bedtime for today cuts live streams on real fw4 while one for another day does not. OPEN: the new device list has only met a stand-in written from LuCI's source, not a router.
 
 ## Pause and bedtime - 2026-12-24
 
@@ -244,8 +252,7 @@ all four with yes. Left:
 1. **Do services actually reload and behave?** The container has no netifd,
    procd, odhcpd, fw4 or radio.
 2. **Bedtime times.** fw4 supports `start_time`/`stop_time`, possibly in UTC.
-3. **Device list on stock OpenWrt**, where dnsmasq rather than odhcpd usually
-   serves IPv4 leases. If it is empty, `luci-rpc getDHCPLeases` is the likely fix.
+3. **Device list on stock OpenWrt**, now read through `luci-rpc getDHCPLeases`.
 4. **adblock** with the package installed.
 
 Also unverified: either app on a **physical phone**. CI proves the Android
@@ -391,10 +398,7 @@ Roughly in the order I would do them.
    climbs. Should be a delta between polls. When it becomes a real graph, put
    **CPU load next to it** — a saturated router adds ~150 ms of queueing delay
    to traffic it only forwards, and users read that as an ISP fault.
-4. **Bedtime times are shared across all devices** — `startTime`/`stopTime` are
-   component state in `DeviceModule`, so opening a second device shows the first
-   one's times rather than that device's saved schedule.
-5. **No favicon**, so every page load logs a 404.
+4. **No favicon**, so every page load logs a 404.
 
 ---
 

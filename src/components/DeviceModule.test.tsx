@@ -5,7 +5,7 @@ import { renderToString } from 'react-dom/server';
 let mockState: {
   devices: Array<{ hostname: string; ip: string; mac: string }>;
   toggleDeviceInternet: ReturnType<typeof vi.fn>;
-  setDeviceSchedule: ReturnType<typeof vi.fn>;
+  setDeviceBedtime: ReturnType<typeof vi.fn>;
   firewallRules: Record<string, { target?: string; enabled?: string }> | null;
   pendingApply: null | unknown;
 } = {
@@ -13,7 +13,7 @@ let mockState: {
     { hostname: 'Pixel-8', ip: '192.168.1.150', mac: '00:11:22:33:44:55' },
   ],
   toggleDeviceInternet: vi.fn(),
-  setDeviceSchedule: vi.fn(),
+  setDeviceBedtime: vi.fn(),
   firewallRules: {
     block_001122334455: {
       target: 'REJECT',

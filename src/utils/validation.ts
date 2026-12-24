@@ -82,6 +82,13 @@ export const isValidMacAddress = (mac: string): boolean => {
 };
 
 /**
+ * Validates the name of a person (a group of devices). It ends up in the
+ * firewall ruleset as a comment, so quotes and the like are not allowed.
+ */
+export const isValidPersonName = (name: string): boolean =>
+  typeof name === 'string' && /^[\p{L}\p{M}\p{N}][\p{L}\p{M}\p{N} ._-]{0,31}$/u.test(name);
+
+/**
  * Validates 24-hour time string in HH:MM format (00:00 to 23:59).
  * Used for fw4 firewall bedtime scheduling.
  */

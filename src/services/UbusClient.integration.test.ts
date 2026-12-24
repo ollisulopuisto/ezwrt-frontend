@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { DEFAULT_BEDTIME, readBedtime, readPeople } from '../utils/people';
 
 /**
  * The contract between the client and a router.
@@ -168,12 +169,30 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
       }
     });
 
-    it('stores a bedtime schedule', async () => {
-      await client.setDeviceSchedule(MAC, '21:00', '07:00', true);
+    it('stores, moves and removes a bedtime', async () => {
+      const read = async () => readBedtime(await values(await connect(), 'firewall'), '001122334455');
+      const weekend = { start: '22:00', stop: '08:00', days: ['Fri', 'Sat'] };
+      for (const bedtime of [DEFAULT_BEDTIME, weekend, DEFAULT_BEDTIME, null]) {
+        await client.setDeviceBedtime(MAC, bedtime);
+        await applyAndConfirm(client);
+        expect(await read()).toEqual(bedtime);
+      }
+    });
+
+    it('keeps a person in the firewall rules, and removes every trace', async () => {
+      const read = async () => readPeople(await values(await connect(), 'firewall'));
+      const emma = {
+        id: 'emma1', name: 'Emma Ö.', macs: [MAC, 'aa:bb:cc:dd:ee:ff'], paused: false,
+        bedtime: { start: '21:30', stop: '06:45', days: ['Sun', 'Mon'].reverse() },
+      };
+      for (const person of [emma, { ...emma, paused: true }, { ...emma, macs: [MAC], bedtime: null }]) {
+        await client.savePerson(person);
+        await applyAndConfirm(client);
+        expect(await read()).toEqual([person]);
+      }
+      await client.deletePerson(emma.id);
       await applyAndConfirm(client);
-      expect((await values(client, 'firewall')).bedtime_001122334455).toMatchObject({
-        '.type': 'rule', src_mac: MAC, start_time: '21:00', stop_time: '07:00', enabled: '1',
-      });
+      expect(Object.keys(await values(await connect(), 'firewall')).filter((name) => name.includes('emma1'))).toEqual([]);
     });
 
     it('adds a port forward as a redirect section', async () => {

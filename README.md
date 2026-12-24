@@ -11,12 +11,15 @@ EZ-WRT is a modern, smartphone-friendly web interface for managing your OpenWrt 
 -   **Adblock Control:** Toggle ad-blocking functionality.
 -   **VPN Management:** (WireGuard) One-tap control for your VPN interface.
 -   **Device Management:** View connected devices and implement "pause" functionality using firewall rules.
--   **Bedtime Mode:** Set scheduled internet access for specific devices.
+-   **Bedtime Mode:** Block a device's internet at night, on the weekdays you choose.
+-   **People:** Group a child's devices to pause them together or give them one bedtime.
 -   **Firewall Rules:** View and add basic firewall rules.
 -   **Safe Apply:** Every change is applied with a 90-second rollback timer. If you
     don't confirm that you're still connected, the router restores the previous
     settings by itself — so a bad WiFi password, firewall rule or VPN toggle can't
     lock you out of your own network.
+
+See `CREDITS.md` for the projects EZ-WRT learns from.
 
 ## Project status
 
@@ -33,7 +36,7 @@ Ensure your OpenWrt router has the necessary RPC components installed. Connect t
 
 ```bash
 apk update
-apk add uhttpd uhttpd-mod-ubus rpcd
+apk add uhttpd uhttpd-mod-ubus rpcd rpcd-mod-luci
 ```
 
 Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant EZ-WRT the required permissions:
@@ -50,7 +53,8 @@ Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant EZ-WRT the re
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
-        "dhcp": [ "ipv4leases" ]
+        "dhcp": [ "ipv4leases" ],
+        "luci-rpc": [ "getDHCPLeases" ]
       }
     },
     "write": {

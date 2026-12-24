@@ -5,8 +5,10 @@ import {
   isValidWifiSsid,
   isValidWifiKey,
   isValidUciSection,
+  isValidPersonName,
   type PortForwardRuleInput,
 } from '../utils/validation';
+import { DAYS, PERSON_NAME_PREFIX, type Bedtime, type Person } from '../utils/people';
 
 /**
  * Wire format of uhttpd-mod-ubus: every request is a JSON-RPC `call` whose
@@ -96,9 +98,12 @@ export class LoginError extends Error {
   }
 }
 
-/** odhcpd reports a MAC as bare hex; firewall rules and the UI want colons. */
+/**
+ * odhcpd reports a MAC as bare hex and LuCI in capitals. Rules are found by the
+ * MAC in their name, so it always has to look the same.
+ */
 const formatMac = (mac: string) =>
-  /^[0-9a-f]{12}$/i.test(mac) ? mac.match(/../g)!.join(':') : mac;
+  (/^[0-9a-f]{12}$/i.test(mac) ? mac.match(/../g)!.join(':') : mac).toLowerCase();
 
 class UbusClient {
   private baseUrl: string = '/ubus';
@@ -107,6 +112,9 @@ class UbusClient {
   // rpcd keeps staged edits per session, so an apply only sees them if it runs
   // in the session that made them.
   private stagedIn: string | null = null;
+  // A refusal looks like an expired session, so asking again on every poll
+  // would mean a new login every time.
+  private luciLeases = true;
   // Credentials have no hardcoded defaults: an empty username/password means
   // setCredentials() was never called, and any authenticated call must reject
   // rather than fall back to a guessed password such as 'root'/'admin'.
@@ -121,6 +129,7 @@ class UbusClient {
     }
     if (next !== this.baseUrl) {
       this.sessionId = null;
+      this.luciLeases = true;
     }
     this.baseUrl = next;
   }
@@ -222,7 +231,7 @@ class UbusClient {
     return reply.payload;
   }
 
-  private async stage(method: 'set' | 'add', args: object) {
+  private async stage(method: 'set' | 'add' | 'delete', args: object) {
     await this.call('uci', method, args);
     // The earlier edits stayed behind in the old session; applying now would
     // put half a change on the router.
@@ -388,7 +397,28 @@ class UbusClient {
     );
   }
 
+  /**
+   * Stock OpenWrt hands out IPv4 addresses with dnsmasq, which has no ubus list
+   * of them. LuCI's rpcd module knows the leases of both dnsmasq and odhcpd.
+   */
   async getDevices(): Promise<Device[]> {
+    if (!this.luciLeases) return this.getOdhcpdDevices();
+    try {
+      const reply = await this.call<{ dhcp_leases?: { macaddr?: string; ipaddr?: string; hostname?: string }[] }>(
+        'luci-rpc', 'getDHCPLeases', { family: 4 }
+      );
+      return (reply?.dhcp_leases ?? [])
+        .filter((lease) => lease.macaddr)
+        .map((lease) => ({ ip: lease.ipaddr ?? '', mac: formatMac(lease.macaddr!), hostname: lease.hostname ?? '' }));
+    } catch (err) {
+      if (!(err instanceof UbusError)) throw err;
+      // Not installed, or an older ACL: only odhcpd can answer.
+      this.luciLeases = false;
+      return this.getOdhcpdDevices();
+    }
+  }
+
+  private async getOdhcpdDevices(): Promise<Device[]> {
     type Leases = Record<string, { leases?: { mac?: string; address?: string; hostname?: string }[] }>;
     // Older odhcpd releases call the outer table `device`.
     const reply = await this.call<{ interface?: Leases; device?: Leases }>('dhcp', 'ipv4leases');
@@ -447,28 +477,58 @@ class UbusClient {
   }
 
   /**
-   * Block a device's internet with two firewall rules. fw4 accepts packets of
-   * established connections before it looks at any REJECT rule, so that rule
-   * alone only stops new ones and a running video plays on. NOTRACK takes the
-   * device's packets out of connection tracking, so they reach the REJECT too.
-   * It also works for a bedtime, which starts without a firewall reload.
+   * Block devices with two firewall rules. fw4 accepts packets of established
+   * connections before it looks at any REJECT rule, so that rule alone only
+   * stops new ones and a running video plays on. NOTRACK takes the devices'
+   * packets out of connection tracking, so they reach the REJECT too. It also
+   * works for a bedtime, which starts without a firewall reload.
    */
-  private async blockDevice(section: string, mac: string, name: string, times: object = {}) {
-    // enabled must be re-asserted: unblocking leaves enabled='0' behind.
-    const rule = { src: 'lan', src_mac: mac, proto: 'all', ...times, enabled: '1' };
+  private async writeBlock(section: string, mac: string | string[], name: string, enabled: boolean, times: object = {}) {
+    const rule = { src: 'lan', src_mac: mac, proto: 'all', ...times, enabled: enabled ? '1' : '0' };
     await this.uciUpsert('firewall', section, 'rule', { ...rule, dest: 'wan', target: 'REJECT', name });
     await this.uciUpsert('firewall', `cut_${section}`, 'rule', {
       ...rule, target: 'NOTRACK', name: `${name} (running connections)`,
     });
   }
 
-  private async unblockDevice(section: string) {
-    await this.uciUpsert('firewall', section, 'rule', { enabled: '0' });
-    try {
-      await this.stage('set', { config: 'firewall', section: `cut_${section}`, values: { enabled: '0' } });
-    } catch (err) {
-      // Blocked by a version that did not write this rule yet.
-      if (!(err instanceof UbusError && err.code === UBUS_STATUS_NOT_FOUND)) throw err;
+  /** Switches rules off, whichever of them exist. */
+  private async disableRules(...sections: string[]) {
+    for (const section of sections) {
+      try {
+        await this.stage('set', { config: 'firewall', section, values: { enabled: '0' } });
+      } catch (err) {
+        if (!(err instanceof UbusError && err.code === UBUS_STATUS_NOT_FOUND)) throw err;
+      }
+    }
+  }
+
+  private async writeBedtime(key: string, mac: string | string[], name: string, bedtime: Bedtime | null) {
+    const section = `bedtime_${key}`;
+    const late = `late_${section}`;
+    if (!bedtime) {
+      await this.disableRules(section, `cut_${section}`, late, `cut_${late}`);
+      return;
+    }
+    const { start, stop, days } = bedtime;
+    if (!isValidTimeString(start) || !isValidTimeString(stop) || start === stop) {
+      throw new Error(`Invalid bedtime schedule time format: starts "${start}", stops "${stop}" (must be two different times, HH:MM)`);
+    }
+    const nights = DAYS.filter((day) => days.includes(day));
+    if (!nights.length) throw new Error('A bedtime needs at least one day');
+
+    // The firewall checks the day at the moment of the packet, so Friday night
+    // to 07:00 needs a second rule for Saturday morning.
+    const split = start > stop && nights.length < DAYS.length;
+    await this.writeBlock(section, mac, name, true, {
+      start_time: start, stop_time: split ? '23:59:59' : stop, weekdays: nights.join(' '),
+    });
+    if (split) {
+      const mornings = DAYS.filter((_, i) => nights.includes(DAYS[(i + 6) % 7]));
+      await this.writeBlock(late, mac, `${name} (after midnight)`, true, {
+        start_time: '00:00:00', stop_time: stop, weekdays: mornings.join(' '),
+      });
+    } else {
+      await this.disableRules(late, `cut_${late}`);
     }
   }
 
@@ -477,20 +537,38 @@ class UbusClient {
       throw new Error(`Invalid MAC address: "${mac}"`);
     }
     const section = `block_${mac.replace(/:/g, '')}`;
-    await (block ? this.blockDevice(section, mac, `Block ${mac}`) : this.unblockDevice(section));
+    await (block
+      ? this.writeBlock(section, mac, `Block ${mac}`, true)
+      : this.disableRules(section, `cut_${section}`));
   }
 
-  async setDeviceSchedule(mac: string, startTime: string, stopTime: string, enabled: boolean) {
+  async setDeviceBedtime(mac: string, bedtime: Bedtime | null) {
     if (!isValidMacAddress(mac)) {
       throw new Error(`Invalid MAC address: "${mac}"`);
     }
-    if (enabled && (!isValidTimeString(startTime) || !isValidTimeString(stopTime))) {
-      throw new Error(`Invalid bedtime schedule time format: starts "${startTime}", stops "${stopTime}" (must be HH:MM)`);
+    await this.writeBedtime(mac.replace(/:/g, ''), mac, `Bedtime ${mac}`, bedtime);
+  }
+
+  /** Creates or updates a person, see utils/people.ts for how they are stored. */
+  async savePerson({ id, name, macs, paused, bedtime }: Person) {
+    // A rule without a MAC address would block everyone.
+    if (!isValidUciSection(id) || !isValidPersonName(name) || !macs.length || !macs.every(isValidMacAddress)) {
+      throw new Error('A person needs a name and at least one device');
     }
-    const section = `bedtime_${mac.replace(/:/g, '')}`;
-    await (enabled
-      ? this.blockDevice(section, mac, `Bedtime ${mac}`, { start_time: startTime, stop_time: stopTime })
-      : this.unblockDevice(section));
+    await this.writeBlock(`block_person_${id}`, macs, `${PERSON_NAME_PREFIX}${name}`, paused);
+    await this.writeBedtime(`person_${id}`, macs, `Bedtime ${name}`, bedtime);
+  }
+
+  async deletePerson(id: string) {
+    for (const section of [`block_person_${id}`, `bedtime_person_${id}`, `late_bedtime_person_${id}`]) {
+      for (const name of [section, `cut_${section}`]) {
+        try {
+          await this.stage('delete', { config: 'firewall', section: name });
+        } catch (err) {
+          if (!(err instanceof UbusError && err.code === UBUS_STATUS_NOT_FOUND)) throw err;
+        }
+      }
+    }
   }
 
   async toggleGuestWifi(enabled: boolean, section: string = 'guest') {

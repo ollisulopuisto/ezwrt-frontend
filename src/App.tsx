@@ -5,6 +5,7 @@ import { SetupModule } from './components/SetupModule';
 import { FirewallModule } from './components/FirewallModule';
 import { GuestWifiModule } from './components/GuestWifiModule';
 import { DeviceModule } from './components/DeviceModule';
+import { PeopleModule } from './components/PeopleModule';
 import { VpnModule } from './components/VpnModule';
 import { PerformanceModule } from './components/PerformanceModule';
 import { ApplyBanner } from './components/ApplyBanner';
@@ -100,6 +101,7 @@ const App: React.FC = () => {
             </div>
             <div className="right-column">
               <WiFiModule />
+              <PeopleModule />
               <DeviceModule />
               <AdblockModule />
               <GuestWifiModule />

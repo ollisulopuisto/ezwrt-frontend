@@ -9,7 +9,7 @@ accepts any, which would let any website you visit take over the router.
 
 Ensure your router has the necessary RPC components:
 ```bash
-apk add uhttpd uhttpd-mod-ubus rpcd
+apk add uhttpd uhttpd-mod-ubus rpcd rpcd-mod-luci
 ```
 
 Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json`:
@@ -25,7 +25,8 @@ Create the ACL file at `/usr/share/rpcd/acl.d/ezwrt.json`:
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
-        "dhcp": [ "ipv4leases" ]
+        "dhcp": [ "ipv4leases" ],
+        "luci-rpc": [ "getDHCPLeases" ]
       }
     },
     "write": {
