@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Family router prototype</title>
+<meta name="claude:search" content="A clickable prototype of a family Wi-Fi router. A drawn living room with an old box, a new router and a child's tablet sits beside the parent's phone screens. You go through setup, set a bedtime, press the router's button and watch the video stop, then use the home screen. Nothing real is changed. Available in Finnish, Swedish and English. Also a usability test mock-up for parental controls.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Figtree:wght@400;600;700&family=Gabarito:wght@600;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#21142b);--ink:light-dark(#2a1633,#fbeef4);--soft:light-dark(#f6edf3,#34223f);--mute:light-dark(#6b5474,#c5b0cd);--blue:light-dark(#2b3fbf,#aebaff);--onblue:light-dark(#fff,#1b1450);--bad:light-dark(#b3261e,#ffb4a9);--wall:#f58a68;--table:#7a3b4a;--front:#64303f;--wt:#2a1633}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Gabarito,Figtree,sans-serif;line-height:1.1;margin:0;text-wrap:balance}
+h2{font-size:31px;overflow-wrap:break-word;hyphens:auto}h2:focus{outline:0}h3{font-size:20px}
+p{margin:0}
+button,input,select{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:14px;padding:9px 16px;font-weight:700;cursor:pointer;background:var(--soft)}
+button:disabled{opacity:.5;cursor:default}
+:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+.night{--wall:#3b2659;--table:#3a1d33;--front:#2c1528;--wt:#fff}
+#room{background:var(--wall);position:sticky;top:0;z-index:2;display:flex;flex-direction:column;transition:background .6s;overflow:hidden}
+#room header{padding:10px 16px 0;color:var(--wt)}
+.top{display:flex;justify-content:space-between;align-items:center;gap:12px}#lang{flex:none;min-height:44px;border:0;border-radius:12px;padding:6px 10px;background:#fff;color:#2a1633;font-weight:600;color-scheme:light}#room h1{font-size:19px}#room header p{display:none}
+#scene{display:block;width:100%;height:min(31vh,250px);overflow:visible;flex:none}
+#acts{position:relative;background:var(--front);padding:8px 12px 10px;display:flex;flex-wrap:wrap;gap:8px}
+#acts button{background:#fff;color:#2a1633;font-size:15px;padding:7px 13px}
+#acts button.go{background:#ffd84a}
+#stick{position:relative;background:#fff;color:#2a1633;margin:0 12px;padding:8px 14px;border-radius:8px;font-size:15px}
+#stick b{font-size:17px;user-select:all}
+#app{padding:22px 18px 40px;max-width:520px;margin:auto}
+.v{display:grid;gap:16px}
+.main{background:var(--blue);color:var(--onblue);min-height:54px;font-size:18px;width:100%}
+.link{background:none;color:var(--blue);padding-inline:0;justify-self:start;text-align:left}
+.bar{display:flex;gap:5px}.bar i{flex:1;height:5px;border-radius:9px;background:var(--soft)}.bar i.d{background:var(--blue)}
+.mute{color:var(--mute)}.err{color:var(--bad);font-weight:600}
+.card{background:#ffd84a;color:#2a1633;border-radius:18px;padding:20px;display:grid;gap:14px}
+.card ol{margin:0;padding-left:1.3em;display:grid;gap:6px}
+.qr{background:#fff;border-radius:10px;padding:10px;width:132px;justify-self:center}.qr svg{display:block;width:100%;height:auto}
+.list{display:grid;border-radius:16px;overflow:hidden;background:var(--soft)}
+.row{display:flex;align-items:center;gap:12px;padding:10px 16px;min-height:54px;width:100%;text-align:left;border-radius:0;font-weight:600;background:none}
+.row+.row{border-top:1px solid var(--bg)}
+.row>span{flex:1}.row small{display:block;font-weight:400;color:var(--mute);font-size:14px}
+.row input[type=checkbox],.row input[type=radio]{width:24px;height:24px;accent-color:var(--blue);flex:none}
+label.f{display:grid;gap:5px;font-weight:600}
+label.f input{width:100%;min-height:50px;border:2px solid var(--mute);border-radius:12px;background:var(--bg);padding:8px 12px}
+.two{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
+.big{background:var(--blue);color:var(--onblue);border-radius:22px;padding:20px;display:grid;gap:14px}
+.big button{background:var(--onblue);color:var(--blue);min-height:56px;font-size:18px}
+.big button.sub{background:none;box-shadow:inset 0 0 0 2px var(--onblue);color:var(--onblue);min-height:46px;font-size:16px}
+.warn{background:#ffd84a;color:#2a1633;border-radius:16px;padding:16px;display:grid;gap:10px}.warn button{background:#2a1633;color:#fff}
+nav{display:flex;gap:8px}nav button{flex:1}nav button[aria-current]{background:var(--ink);color:var(--bg)}
+details{border-top:1px solid var(--soft);margin-top:32px;padding-top:12px;font-size:15px}summary{cursor:pointer;min-height:44px;font-weight:600;align-content:center}
+td{padding:4px 14px 4px 0}
+@media(min-width:680px){.top{align-items:flex-start}
+ body{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(330px,1fr)}
+ #room{height:100vh;justify-content:space-between}
+ #room header{padding:clamp(22px,4vw,48px)}#room h1{font-size:clamp(32px,4.4vw,52px);max-width:9em}#room header p{display:block;margin-top:12px;max-width:34em;font-size:17px}
+ #scene{height:auto;flex:1 1 0;min-height:0}
+ #acts{padding:16px 24px 26px;min-height:90px;align-content:start}#stick{margin:0 24px;align-self:start}
+ #app{padding:clamp(24px,5vh,56px) clamp(20px,3vw,44px);width:100%;margin:0 auto}
+}
+.blink{animation:b .7s steps(2) infinite}@keyframes b{50%{opacity:.15}}
+.swim{animation:s 5s ease-in-out infinite alternate}@keyframes s{to{transform:translateX(56px)}}
+@media(prefers-reduced-motion:reduce){.blink,.swim{animation:none}#room{transition:none}}
+</style></head><body>
+<section id="room" aria-label="Pretend living room">
+<header><div class="top"><h1 data-t="title">Family router prototype</h1><select id="lang" aria-label="Language"></select></div><p data-t="intro">This room is pretend, and so is the phone beside it. Nothing here touches your real Wi-Fi.</p></header>
+<svg id="scene" viewBox="0 0 400 264" preserveAspectRatio="xMidYMax meet" role="img" aria-label="Table with the old box, the new router and a child's tablet"></svg>
+<div id="stick" hidden><span data-t="stk"></span><br><span data-t="stkn"></span> <b>HomeNet-4F2A</b><br><span data-t="stkp"></span> <b>sunny-otter-42</b></div>
+<div id="acts"></div>
+</section>
+<main id="app"><div id="view" class="v" aria-live="polite"></div>
+<details id="notes"><summary data-t="tester">For the person running the test</summary><div id="log"></div></details></main>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/qrcode-generator/1.4.4/qrcode.min.js"></script>
+<script>{
+/* To add a language: copy one block of T, translate the values, and add it to LOC and LN. {0} is filled in by the page. */
+const LOC={en:'en-GB',fi:'fi-FI',sv:'sv-FI'},LN={fi:'Suomi',sv:'Svenska',en:'English'};
+const T={en:{
+ title:"Family router prototype",
+ intro:"This room is pretend, and so is the phone beside it. Nothing here touches your real Wi-Fi.",
+ lang:"Language",
+ stk:"Sticker on the old box",
+ stkn:"Wi-Fi name",
+ stkp:"Password",
+ tester:"For the person running the test",
+ sceneL:"Table with the old box, the new router and a child’s tablet",
+ oldbox:"Old box",
+ newr:"New router",
+ ktab:"Kid’s tablet",
+ gn:"Good night",
+ brk:"Break time",
+ backat:"Back at {0}",
+ left:"{0} min left",
+ rplug:"Plug in the cable",
+ rput:"Put the sticker away",
+ rread:"Read the sticker",
+ roff:"Turn off old Wi-Fi",
+ rpress:"Press router button",
+ reve:"Skip to evening",
+ rbed:"Skip to bedtime",
+ rmor:"Skip to morning",
+ rask:"Tablet: ask for more time",
+ rnone:"Nothing to touch here yet",
+ stepn:"Step {0} of {1}",
+ ch:"For grown-ups only",
+ c0:"Keep this card away from the router. Anyone who scans it gets the Wi-Fi that never sleeps.",
+ c1:"Connect the yellow cable to your old box.",
+ c2:"Wait for a steady green light.",
+ c3:"Scan this code with your phone.",
+ qr1:"This is a prototype. The real card would open the setup page.",
+ c4:"The light is green. You’re ready to scan.",
+ c5:"The light is blinking. Give it a moment.",
+ c6:"This is the printed card from the box. Plug in the cable in the room to begin.",
+ scan:"Scan the code",
+ n1:"Which Wi-Fi do you use today?",
+ n2:"Your new router will take over its name and password, so everything at home reconnects by itself.",
+ n3:"Wi-Fi networks",
+ n4:"Password for {0}",
+ n5:"It’s often on a sticker on your old box. Use the pretend one, not your own.",
+ n6:"Checking the password…",
+ cont:"Continue",
+ e1:"That password doesn’t open {0}. Check the sticker on your old box, and that you picked the right name.",
+ e2:"Type the password first.",
+ b1:"When should the kids’ internet sleep?",
+ b2:"This covers everything on {0}. Your own phone is on the grown-ups’ Wi-Fi, which never sleeps.",
+ offat:"Off at",
+ onat:"Back on at",
+ b3:"You can set a later time for weekends afterwards.",
+ b4:"Set bedtime",
+ o1:"Moving everything over…",
+ o2:"The old Wi-Fi is gone. Your new router is now {0}, and your devices are finding it.",
+ o3:"Now turn off Wi-Fi on your old box",
+ o4:"If you leave it on, the kids can use it to get around bedtime. The box itself stays plugged in.",
+ h1:"It has a Wi-Fi button",
+ h1t:"Hold it for five seconds, until the Wi-Fi light goes out.",
+ h2:"I use an app or a web page",
+ h2t:"Open it, find Wi-Fi or Wireless, and switch it off. Do this for both 2.4 and 5 GHz.",
+ h3:"I’m not sure",
+ h3t:"Call your internet company and say: “Please turn off the Wi-Fi on my box. I have my own router.”",
+ o5:"I can still see your old Wi-Fi. This page moves on by itself when it’s gone.",
+ o6:"I’ll do this later",
+ t1:"The video stopped.",
+ t2:"Try it now",
+ t3:"That button gives the kids’ internet a 30-minute break. Press it again to end the break early.",
+ t4:"{0} devices moved over. Play a video on a kid’s device, then press the button on the router.",
+ t5:"The tablet in the room is already playing one.",
+ t6:"Skip this",
+ g1:"Should these stay on at night?",
+ g2:"They look like TVs and gadgets, not kids’ phones or tablets.",
+ fin:"Finish",
+ ny:"Stays on at night",
+ nn:"Sleeps at bedtime",
+ home:"Home",
+ bed:"Bedtime",
+ more:"30 more minutes tonight",
+ a1:"Can the tablet have 15 more minutes?",
+ yes:"Allow",
+ no:"Not now",
+ w1:"Bedtime isn’t working yet",
+ w2:"Your old Wi-Fi is still on, and the kids’ devices are using it.",
+ w3:"Turn off the old Wi-Fi",
+ kids:"Kids’ internet",
+ endb:"End the break",
+ p30:"Pause for 30 minutes",
+ almost:"Almost done",
+ add:"Add a child",
+ add2:"For their own bedtime and pause",
+ ok:"Internet is working",
+ sec:"Security updates are on",
+ sec2:"Checked today. Updates until December 2029.",
+ adt:"Ads allowed until {0}",
+ adn:"{0} ads and trackers blocked",
+ ad1:"Tap to block them again",
+ ad2:"Page not working? Tap to allow ads for 10 minutes",
+ sch:"School nights",
+ wk:"Fri and Sat",
+ stays:"What stays on at night",
+ wf1:"Kids and everything else. Follows bedtime.",
+ wf2:"Still on the old box",
+ gup:"Grown-ups",
+ gup2:"Never sleeps. Join with the card from the box.",
+ gst:"Guests",
+ gst1:"On. Guests can’t see your devices.",
+ off:"Off",
+ gst2:"Let a guest scan this",
+ qr2:"This is a prototype. A guest would join your Wi-Fi here.",
+ back:"Back",
+ name:"Name",
+ k1:"Which devices are theirs?",
+ k2:"Every device already belongs to someone.",
+ k3:"Pick at least one device.",
+ k4:"Type a name first.",
+ save:"Save",
+ k5:"All the kids are on a break right now.",
+ devs:"Devices",
+ rem:"Remove {0}",
+ s1:"Paused. Back at {0}",
+ s2:"Asleep until {0}",
+ s3:"On until {0}",
+ m1:"The tablet says “Not tonight”.",
+ m2:"The break is over.",
+ m3:"The tablet is on until {0}.",
+ z1:"Say nothing while they try it, and write down where they hesitate.",
+ z2:"Wrong passwords: {0}",
+ z3:"Start over",
+ z4:"Skip to the home screen",
+ z5:"now",
+ _card:"Plug in and scan",
+ _net:"Old Wi-Fi",
+ _bed:"Bedtime",
+ _old:"Turn off old Wi-Fi",
+ _try:"Press the button",
+ _gadgets:"TVs and gadgets",
+ _home:"Home screen",
+ dtab:"Living room tablet",
+ dph1:"Samsung phone",
+ dph2:"iPhone",
+ dlap:"School laptop",
+ dgame:"Game console",
+ dpc:"Windows laptop",
+ dtv:"Living room TV",
+ dpri:"Printer",
+ dvac:"Robot vacuum"
+},
+fi:{
+ title:"Perhereitittimen prototyyppi",
+ intro:"Tämä huone on leikkiä, samoin puhelin sen vieressä. Mikään täällä ei muuta oikeaa Wi-Fi-verkkoasi.",
+ lang:"Kieli",
+ stk:"Vanhan laitteen tarra",
+ stkn:"Wi-Fi-verkon nimi",
+ stkp:"Salasana",
+ tester:"Testin vetäjälle",
+ sceneL:"Pöydällä vanha laite, uusi reititin ja lapsen tabletti",
+ oldbox:"Vanha laite",
+ newr:"Uusi reititin",
+ ktab:"Lapsen tabletti",
+ gn:"Hyvää yötä",
+ brk:"Tauko",
+ backat:"Jatkuu klo {0}",
+ left:"{0} min jäljellä",
+ rplug:"Kytke johto",
+ rput:"Piilota tarra",
+ rread:"Lue tarra",
+ roff:"Sammuta vanha Wi-Fi",
+ rpress:"Paina reitittimen nappia",
+ reve:"Siirry iltaan",
+ rbed:"Siirry nukkumaanmenoon",
+ rmor:"Siirry aamuun",
+ rask:"Tabletti: pyydä lisäaikaa",
+ rnone:"Täällä ei ole vielä painettavaa",
+ stepn:"Vaihe {0}/{1}",
+ ch:"Aikuisten kortti",
+ c0:"Älä säilytä korttia reitittimen vieressä. Koodin skannaaja pääsee Wi-Fiin, joka ei nuku koskaan.",
+ c1:"Kytke keltainen johto vanhaan laitteeseesi.",
+ c2:"Odota, että vihreä valo palaa tasaisesti.",
+ c3:"Skannaa tämä koodi puhelimellasi.",
+ qr1:"Tämä on prototyyppi. Oikea kortti avaisi käyttöönoton.",
+ c4:"Valo on vihreä. Voit skannata koodin.",
+ c5:"Valo vilkkuu. Odota hetki.",
+ c6:"Tämä on paketista löytyvä painettu kortti. Aloita kytkemällä johto huoneessa.",
+ scan:"Skannaa koodi",
+ n1:"Mitä Wi-Fi-verkkoa käytät nyt?",
+ n2:"Uusi reititin ottaa käyttöön saman nimen ja salasanan, joten kodin laitteet yhdistyvät siihen itsestään.",
+ n3:"Wi-Fi-verkot",
+ n4:"Verkon {0} salasana",
+ n5:"Se on usein vanhan laitteen tarrassa. Käytä leikkisalasanaa, älä omaasi.",
+ n6:"Tarkistetaan salasanaa…",
+ cont:"Jatka",
+ e1:"Salasana ei käy verkkoon {0}. Tarkista vanhan laitteen tarra ja se, että valitsit oikean verkon.",
+ e2:"Kirjoita ensin salasana.",
+ b1:"Milloin lasten netti menee nukkumaan?",
+ b2:"Tämä koskee kaikkia verkon {0} laitteita. Oma puhelimesi on aikuisten Wi-Fissä, joka ei nuku koskaan.",
+ offat:"Kiinni klo",
+ onat:"Auki klo",
+ b3:"Voit myöhemmin asettaa viikonlopuille myöhäisemmän ajan.",
+ b4:"Aseta nukkumaanmenoaika",
+ o1:"Siirretään laitteita…",
+ o2:"Vanha Wi-Fi on poissa. Uusi reititin on nyt {0}, ja laitteesi löytävät sen parhaillaan.",
+ o3:"Sammuta nyt vanhan laitteen Wi-Fi",
+ o4:"Jos se jää päälle, lapset voivat kiertää sillä nukkumaanmenoajan. Itse laite pysyy kytkettynä.",
+ h1:"Laitteessa on Wi-Fi-nappi",
+ h1t:"Paina nappia viisi sekuntia, kunnes Wi-Fi-valo sammuu.",
+ h2:"Käytän sovellusta tai verkkosivua",
+ h2t:"Avaa se, etsi kohta Wi-Fi, WLAN tai langaton verkko ja kytke se pois. Tee sama sekä 2,4 että 5 GHz:n verkolle.",
+ h3:"En ole varma",
+ h3t:"Soita operaattorillesi ja sano: ”Voitteko sammuttaa laitteeni Wi-Fin? Minulla on oma reititin.”",
+ o5:"Vanha Wi-Fi näkyy vielä. Tämä sivu jatkaa itsestään, kun se on poissa.",
+ o6:"Teen tämän myöhemmin",
+ t1:"Video pysähtyi.",
+ t2:"Kokeile nyt",
+ t3:"Nappi laittaa lasten netin 30 minuutin tauolle. Paina uudelleen, jos haluat lopettaa tauon aiemmin.",
+ t4:"{0} laitetta siirtyi. Käynnistä video lapsen laitteella ja paina sitten reitittimen nappia.",
+ t5:"Huoneen tabletissa pyörii jo video.",
+ t6:"Ohita",
+ g1:"Saavatko nämä olla päällä yöllä?",
+ g2:"Nämä näyttävät televisioilta ja kodin laitteilta, eivät lasten puhelimilta tai tableteilta.",
+ fin:"Valmis",
+ ny:"Päällä myös yöllä",
+ nn:"Nukkuu yöllä",
+ home:"Koti",
+ bed:"Yöaika",
+ more:"30 min lisää tänä iltana",
+ a1:"Saako tabletti 15 minuuttia lisää?",
+ yes:"Salli",
+ no:"Ei nyt",
+ w1:"Yöaika ei toimi vielä",
+ w2:"Vanha Wi-Fi on yhä päällä, ja lasten laitteet käyttävät sitä.",
+ w3:"Sammuta vanha Wi-Fi",
+ kids:"Lasten netti",
+ endb:"Lopeta tauko",
+ p30:"30 minuutin tauko",
+ almost:"Melkein valmista",
+ add:"Lisää lapsi",
+ add2:"Oma yöaika ja oma tauko",
+ ok:"Netti toimii",
+ sec:"Tietoturvapäivitykset ovat päällä",
+ sec2:"Tarkistettu tänään. Päivityksiä joulukuuhun 2029 asti.",
+ adt:"Mainokset sallittu klo {0} asti",
+ adn:"{0} mainosta ja seurainta estetty",
+ ad1:"Estä ne taas napauttamalla",
+ ad2:"Eikö jokin sivu toimi? Salli mainokset 10 minuutiksi",
+ sch:"Kouluillat",
+ wk:"Pe ja la",
+ stays:"Nämä ovat päällä myös yöllä",
+ wf1:"Lapset ja kaikki muut laitteet. Noudattaa yöaikaa.",
+ wf2:"Vielä vanhassa laitteessa",
+ gup:"Aikuiset",
+ gup2:"Ei nuku koskaan. Yhdistä paketin kortilla.",
+ gst:"Vieraat",
+ gst1:"Päällä. Vieraat eivät näe laitteitasi.",
+ off:"Pois päältä",
+ gst2:"Anna vieraan skannata tämä",
+ qr2:"Tämä on prototyyppi. Vieras pääsisi tästä Wi-Fi-verkkoosi.",
+ back:"Takaisin",
+ name:"Nimi",
+ k1:"Mitkä laitteet ovat lapsen?",
+ k2:"Kaikilla laitteilla on jo käyttäjä.",
+ k3:"Valitse ainakin yksi laite.",
+ k4:"Kirjoita ensin nimi.",
+ save:"Tallenna",
+ k5:"Kaikki lapset ovat nyt tauolla.",
+ devs:"Laitteet",
+ rem:"Poista {0}",
+ s1:"Tauolla. Jatkuu klo {0}",
+ s2:"Nukkuu klo {0} asti",
+ s3:"Päällä klo {0} asti",
+ m1:"Tabletissa lukee ”Ei tänä iltana”.",
+ m2:"Tauko on ohi.",
+ m3:"Tabletti on päällä klo {0} asti.",
+ z1:"Ole hiljaa, kun toinen kokeilee, ja kirjaa ylös, missä hän epäröi.",
+ z2:"Vääriä salasanoja: {0}",
+ z3:"Aloita alusta",
+ z4:"Siirry kotinäkymään",
+ z5:"nyt",
+ _card:"Kytkentä ja skannaus",
+ _net:"Vanha Wi-Fi",
+ _bed:"Nukkumaanmenoaika",
+ _old:"Vanhan Wi-Fin sammutus",
+ _try:"Napin painaminen",
+ _gadgets:"Televisiot ja kodin laitteet",
+ _home:"Kotinäkymä",
+ dtab:"Olohuoneen tabletti",
+ dph1:"Samsung-puhelin",
+ dph2:"iPhone",
+ dlap:"Koulun läppäri",
+ dgame:"Pelikonsoli",
+ dpc:"Windows-läppäri",
+ dtv:"Olohuoneen televisio",
+ dpri:"Tulostin",
+ dvac:"Robotti-imuri"
+},
+sv:{
+ title:"Prototyp av familjeroutern",
+ intro:"Rummet är på låtsas, och telefonen bredvid också. Inget här påverkar ditt riktiga Wi-Fi.",
+ lang:"Språk",
+ stk:"Etiketten på den gamla routern",
+ stkn:"Wi-Fi-namn",
+ stkp:"Lösenord",
+ tester:"För den som leder testet",
+ sceneL:"Ett bord med den gamla routern, den nya routern och ett barns surfplatta",
+ oldbox:"Gammal router",
+ newr:"Ny router",
+ ktab:"Barnets platta",
+ gn:"God natt",
+ brk:"Paus",
+ backat:"Tillbaka {0}",
+ left:"{0} min kvar",
+ rplug:"Anslut kabeln",
+ rput:"Göm etiketten",
+ rread:"Läs etiketten",
+ roff:"Stäng av gammalt Wi-Fi",
+ rpress:"Tryck på routerns knapp",
+ reve:"Hoppa till kvällen",
+ rbed:"Hoppa till läggdags",
+ rmor:"Hoppa till morgonen",
+ rask:"Plattan: be om mer tid",
+ rnone:"Inget att trycka på här än",
+ stepn:"Steg {0} av {1}",
+ ch:"De vuxnas kort",
+ c0:"Förvara inte kortet vid routern. Den som skannar det kommer in på det Wi-Fi som aldrig sover.",
+ c1:"Anslut den gula kabeln till din gamla router.",
+ c2:"Vänta på ett fast grönt sken.",
+ c3:"Skanna koden med din telefon.",
+ qr1:"Det här är en prototyp. Det riktiga kortet skulle öppna installationen.",
+ c4:"Lampan lyser grönt. Du kan skanna koden.",
+ c5:"Lampan blinkar. Vänta lite.",
+ c6:"Det här är det tryckta kortet i förpackningen. Börja med att ansluta kabeln i rummet.",
+ scan:"Skanna koden",
+ n1:"Vilket Wi-Fi använder du i dag?",
+ n2:"Din nya router tar över namnet och lösenordet, så allt hemma ansluter igen av sig självt.",
+ n3:"Wi-Fi-nätverk",
+ n4:"Lösenord till {0}",
+ n5:"Det står ofta på en etikett på den gamla routern. Använd låtsaslösenordet, inte ditt eget.",
+ n6:"Kontrollerar lösenordet…",
+ cont:"Fortsätt",
+ e1:"Lösenordet fungerar inte för {0}. Kontrollera etiketten på den gamla routern och att du valde rätt namn.",
+ e2:"Skriv lösenordet först.",
+ b1:"När ska barnens internet sova?",
+ b2:"Det gäller allt på {0}. Din egen telefon är på de vuxnas Wi-Fi, som aldrig sover.",
+ offat:"Stängs",
+ onat:"Öppnas igen",
+ b3:"Du kan ställa in en senare tid för helgerna efteråt.",
+ b4:"Ställ in läggdags",
+ o1:"Flyttar över allt…",
+ o2:"Det gamla Wi-Fi-nätet är borta. Den nya routern heter nu {0}, och dina enheter hittar den.",
+ o3:"Stäng nu av Wi-Fi på den gamla routern",
+ o4:"Om det är på kan barnen använda det för att komma runt läggdags. Själva routern ska vara inkopplad.",
+ h1:"Den har en Wi-Fi-knapp",
+ h1t:"Håll in den i fem sekunder tills Wi-Fi-lampan slocknar.",
+ h2:"Jag använder en app eller webbsida",
+ h2t:"Öppna den, leta upp Wi-Fi eller trådlöst och stäng av det. Gör det för både 2,4 och 5 GHz.",
+ h3:"Jag är inte säker",
+ h3t:"Ring din internetleverantör och säg: ”Kan ni stänga av Wi-Fi på min router? Jag har en egen.”",
+ o5:"Jag ser fortfarande ditt gamla Wi-Fi. Sidan går vidare av sig själv när det är borta.",
+ o6:"Jag gör det senare",
+ t1:"Videon stannade.",
+ t2:"Prova nu",
+ t3:"Knappen ger barnens internet 30 minuters paus. Tryck igen för att avsluta pausen tidigare.",
+ t4:"{0} enheter har flyttats över. Spela en video på ett barns enhet och tryck sedan på routerns knapp.",
+ t5:"Plattan i rummet spelar redan en.",
+ t6:"Hoppa över",
+ g1:"Ska de här vara på under natten?",
+ g2:"De ser ut som tv-apparater och prylar, inte barnens telefoner eller plattor.",
+ fin:"Klart",
+ ny:"På under natten",
+ nn:"Sover på natten",
+ home:"Hem",
+ bed:"Läggdags",
+ more:"30 minuter till i kväll",
+ a1:"Får plattan 15 minuter till?",
+ yes:"Tillåt",
+ no:"Inte nu",
+ w1:"Läggdags fungerar inte än",
+ w2:"Ditt gamla Wi-Fi är fortfarande på, och barnens enheter använder det.",
+ w3:"Stäng av det gamla Wi-Fi-nätet",
+ kids:"Barnens internet",
+ endb:"Avsluta pausen",
+ p30:"Pausa i 30 minuter",
+ almost:"Nästan klart",
+ add:"Lägg till ett barn",
+ add2:"För egen läggdags och paus",
+ ok:"Internet fungerar",
+ sec:"Säkerhetsuppdateringar är på",
+ sec2:"Kontrollerat i dag. Uppdateringar till december 2029.",
+ adt:"Annonser tillåtna till {0}",
+ adn:"{0} annonser och spårare blockerade",
+ ad1:"Tryck för att blockera dem igen",
+ ad2:"Fungerar inte en sida? Tryck för att tillåta annonser i 10 minuter",
+ sch:"Skolkvällar",
+ wk:"Fre och lör",
+ stays:"Det här är på under natten",
+ wf1:"Barnen och allt annat. Följer läggdags.",
+ wf2:"Fortfarande på den gamla routern",
+ gup:"Vuxna",
+ gup2:"Sover aldrig. Anslut med kortet från förpackningen.",
+ gst:"Gäster",
+ gst1:"På. Gäster kan inte se dina enheter.",
+ off:"Av",
+ gst2:"Låt gästen skanna den här",
+ qr2:"Det här är en prototyp. En gäst skulle ansluta till ditt Wi-Fi här.",
+ back:"Tillbaka",
+ name:"Namn",
+ k1:"Vilka enheter är barnets?",
+ k2:"Alla enheter tillhör redan någon.",
+ k3:"Välj minst en enhet.",
+ k4:"Skriv ett namn först.",
+ save:"Spara",
+ k5:"Alla barn har paus just nu.",
+ devs:"Enheter",
+ rem:"Ta bort {0}",
+ s1:"Pausat. Tillbaka {0}",
+ s2:"Sover till {0}",
+ s3:"På till {0}",
+ m1:"På plattan står det ”Inte i kväll”.",
+ m2:"Pausen är över.",
+ m3:"Plattan är på till {0}.",
+ z1:"Säg ingenting medan personen provar, och skriv upp var hen tvekar.",
+ z2:"Fel lösenord: {0}",
+ z3:"Börja om",
+ z4:"Hoppa till hemskärmen",
+ z5:"nu",
+ _card:"Anslut och skanna",
+ _net:"Gammalt Wi-Fi",
+ _bed:"Läggdags",
+ _old:"Stäng av gammalt Wi-Fi",
+ _try:"Tryck på knappen",
+ _gadgets:"Tv och prylar",
+ _home:"Hemskärm",
+ dtab:"Surfplattan i vardagsrummet",
+ dph1:"Samsung-telefon",
+ dph2:"iPhone",
+ dlap:"Skoldatorn",
+ dgame:"Spelkonsol",
+ dpc:"Windows-dator",
+ dtv:"Tv:n i vardagsrummet",
+ dpri:"Skrivare",
+ dvac:"Robotdammsugare"
+}};
+let lang=(()=>{try{const l=localStorage.getItem('lang');if(T[l])return l}catch{}return(navigator.languages||[navigator.language]).map(l=>l.slice(0,2)).find(l=>T[l])||'en'})();
+const t=(k,...a)=>(T[lang][k]??T.en[k]).replace(/\{(\d)\}/g,(_,i)=>typeof a[i]=='number'?new Intl.NumberFormat(LOC[lang]).format(a[i]):a[i]);
+function setLang(l){lang=l;document.documentElement.lang=l;document.title=t('title');document.querySelectorAll('[data-t]').forEach(e=>e.textContent=t(e.dataset.t));$('lang').setAttribute('aria-label',t('lang'));$('scene').setAttribute('aria-label',t('sceneL'))}
+
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const DEV=[['tab'],['ph1'],['ph2'],['lap'],['game'],['pc'],['tv',1],['pri',1],['vac',1]];
+const NETS=['HomeNet-4F2A','Neighbour-5G','Upstairs WiFi'],STEPS=['card','net','bed','old','try','gadgets'];
+const rule=()=>({from:1260,wknd:1260,to:420,extra:0,pause:0});
+const fresh=()=>({step:'card',tab:'home',plug:0,net:'',how:'',oldOff:0,moved:0,now:4*1440+1110-1440,kids:rule(),people:[],night:['tv','pri','vac'],ask:0,adsOff:0,guest:1,tries:0,log:[{s:'card',t:Date.now()}],stick:0,who:-1,pressed:0});
+let S=fresh(),busy='',pw='',err='',timer,msg='';
+const hhmm=m=>{m=((m%1440)+1440)%1440;return String(m/60|0).padStart(2,'0')+':'+String(m%60).padStart(2,'0')};
+const clock=m=>new Intl.DateTimeFormat(LOC[lang],{hour:'2-digit',minute:'2-digit',hourCycle:'h23',timeZone:'UTC'}).format(((m%1440)+1440)%1440*6e4);
+const toMin=v=>{const[a,b]=v.split(':');return a*60+ +b};
+const day=n=>new Intl.DateTimeFormat(LOC[lang],{weekday:'short',timeZone:'UTC'}).format(Date.UTC(2023,0,1+Math.floor(n/1440)%7));
+/* The night that starts on day d. Friday and Saturday are weekend nights. */
+const win=(r,d)=>{const f=[5,6].includes(d%7)?r.wknd:r.from,a=d*1440+f;return{a,b:d*1440+r.to+(r.to<=f?1440:0)}};
+const nightOf=r=>{const d=Math.floor(S.now/1440);for(const x of[d-1,d,d+1]){const w=win(r,x);if(S.now<w.b)return w}};
+function state(r){
+ const w=nightOf(r),p=Math.max(S.kids.pause,r.pause);
+ if(p>S.now)return{k:'pause',till:p};
+ const start=Math.max(w.a,Math.min(r.extra,w.b));
+ return S.now>=start?{k:'sleep',till:w.b}:{k:'on',till:start};
+}
+const owner=id=>S.people.find(p=>p.devs.includes(id));
+const tablet=()=>{if(!S.moved)return{k:'on',till:Infinity};const r=owner('tab')?.rule||S.kids,s=state(r);return S.night.includes('tab')&&s.k!='pause'?{k:'on',till:Infinity}:s};
+const say=s=>s.k=='pause'?t('s1',clock(s.till)):s.k=='sleep'?t('s2',clock(s.till)):t('s3',clock(s.till));
+function qr(t){try{const q=qrcode(0,'M');q.addData(t);q.make();return`<div class="qr">${q.createSvgTag({cellSize:4,margin:0,scalable:true})}</div>`}catch{return''}}
+function go(s){S.step=s;S.log.push({s,t:Date.now()});err='';msg='';draw(1);scrollTo(0,0)}
+function wait(name,ms,then){busy=name;draw();clearTimeout(timer);timer=setTimeout(()=>{busy='';then()},ms)}
+
+function scene(){
+ const mins=S.now%1440,dark=mins>=1230||mins<390,b=tablet(),off=b.k!='on',soon=!off&&b.till-S.now<=10;
+ $('room').className=dark?'night':'';
+ const arcs=(x,y,c)=>[10,18,26].map(r=>`<path d="M${x-r} ${y}A${r} ${r} 0 0 1 ${x+r} ${y}" fill="none" stroke="${c}" stroke-width="3.5" stroke-linecap="round" opacity="${1.1-r/30}"/>`).join('');
+ const light=busy=='plug'?'#ffb400':S.plug?(S.kids.pause>S.now?'#ff5c7a':'#35d07f'):'#b9acbd';
+ $('scene').innerHTML=`<defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="${dark?'#101a4d':'#7cc7f2'}"/><stop offset="1" stop-color="${dark?'#43398a':'#ffe0a6'}"/></linearGradient><linearGradient id="sea" x2="0" y2="1"><stop stop-color="#38c6d9"/><stop offset="1" stop-color="#1767b5"/></linearGradient><linearGradient id="wh" x2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="#dfd3e6"/></linearGradient><clipPath id="scr"><rect x="272" y="123" width="112" height="74" rx="4"/></clipPath></defs>
+ <rect x="16" y="14" width="112" height="104" rx="6" fill="#fff"/><rect x="22" y="20" width="100" height="92" fill="url(#sky)"/>
+ ${dark?'<path d="M96 36a16 16 0 1 0 10 26a14 14 0 0 1-10-26z" fill="#fff3c4"/><g fill="#fff"><circle cx="42" cy="40" r="1.6"/><circle cx="60" cy="68" r="1.4"/><circle cx="36" cy="82" r="1.6"/></g>':'<circle cx="92" cy="52" r="13" fill="#fff6d6"/>'}
+ <path d="M22 112v-14q26-20 50-6t50-8v28z" fill="${dark?'#1c1547':'#3f8f63'}"/><path d="M72 20v92M22 66h100" stroke="#fff" stroke-width="5"/>
+ <rect x="168" y="22" width="104" height="38" rx="9" fill="#2a1633"/><text x="220" y="48" text-anchor="middle" font-family="Gabarito,sans-serif" font-size="20" font-weight="600" fill="#ffd84a">${day(S.now)} ${clock(S.now)}</text>
+ <rect x="-1500" y="222" width="3400" height="12" fill="var(--table)"/><rect x="-1500" y="234" width="3400" height="900" fill="var(--front)"/>
+ ${S.plug||busy=='plug'?'<path d="M100 206q24 30 50 4" fill="none" stroke="#ffd84a" stroke-width="5" stroke-linecap="round"/>':'<path d="M156 214q-14 4-18 14t-12 8" fill="none" stroke="#ffd84a" stroke-width="5" stroke-linecap="round"/><rect x="112" y="230" width="14" height="11" rx="2" fill="#fff"/>'}
+ <path d="M36 184l-7-44M96 184l7-44" stroke="#4a4150" stroke-width="6" stroke-linecap="round"/><rect x="20" y="178" width="92" height="44" rx="5" fill="#6d6376"/><rect x="20" y="210" width="92" height="12" rx="4" fill="#4f4658"/><rect x="60" y="186" width="42" height="18" fill="#f4eef6"/><path d="M65 192h30M65 198h22" stroke="#8d8196" stroke-width="2"/><circle cx="34" cy="195" r="4" fill="${S.oldOff?'#3a3340':'#7cf0a6'}"/>
+ ${S.oldOff?'':arcs(66,136,'#fff')}
+ <rect x="152" y="118" width="70" height="104" rx="22" fill="url(#wh)"/><path d="M152 200h70a22 22 0 0 1-22 22h-26a22 22 0 0 1-22-22z" fill="#cbbcd4"/><circle cx="187" cy="140" r="6" fill="${light}" ${busy=='plug'?'class="blink"':''}/><g data-a="press" style="cursor:pointer"><circle cx="187" cy="177" r="18" fill="#cbbcd4"/><circle cx="187" cy="${S.kids.pause>S.now?178:175}" r="16" fill="#ff5c7a"/><path d="M181 168v14M192 168v14" stroke="#fff" stroke-width="5" stroke-linecap="round"/></g>
+ ${S.plug?arcs(187,108,'#ffd84a'):''}
+ <path d="M300 222l14-30h28l14 30z" fill="#3a2a44"/><rect x="264" y="115" width="128" height="90" rx="10" fill="#1c1024"/>
+ <g clip-path="url(#scr)">${off?`<rect x="272" y="123" width="112" height="74" fill="#2b2f86"/><path d="M322 131a12 12 0 1 0 12 18a11 11 0 0 1-12-18z" fill="#ffd84a"/><text x="328" y="172" text-anchor="middle" font-family="Figtree,sans-serif" font-size="13" font-weight="700" fill="#fff">${t(b.k=='sleep'?'gn':'brk')}</text><text x="328" y="188" text-anchor="middle" font-family="Figtree,sans-serif" font-size="12" fill="#fff">${t('backat',clock(b.till))}</text>`
+ :`<rect x="272" y="123" width="112" height="74" fill="url(#sea)"/><path d="M272 197v-9q28-12 56-3t56-4v16z" fill="#f2d38b"/><path d="M364 192q-8-14 0-24t-2-20" stroke="#1f9d6b" stroke-width="5" fill="none" stroke-linecap="round"/><g class="swim"><path d="M288 158l-13-9v18z" fill="#e85a2c"/><ellipse cx="302" cy="158" rx="17" ry="11" fill="#ff8a3d"/><path d="M299 147.500q5 10 0 21" stroke="#fff" stroke-width="4" fill="none"/><circle cx="311" cy="155" r="2.300" fill="#1c1024"/></g>${soon?`<rect x="278" y="128" width="100" height="18" rx="9" fill="#1c1024"/><text x="328" y="141" text-anchor="middle" font-family="Figtree,sans-serif" font-size="12" font-weight="700" fill="#fff">${t('left',b.till-S.now)}</text>`:''}`}</g>
+ <g font-family="Figtree,sans-serif" font-size="13" font-weight="600" fill="#fff" text-anchor="middle"><text x="66" y="253">${t('oldbox')}</text><text x="187" y="253">${t('newr')}</text><text x="328" y="253">${t('ktab')}</text></g>
+ `;
+ const A=[],n=nightOf(S.kids);
+ if(!S.plug&&busy!='plug')A.push(['plug',t('rplug'),1]);
+ if(S.step!='card'&&!S.moved)A.push(['stick',S.stick?t('rput'):t('rread')]);
+ if(S.step=='old'&&!S.oldOff)A.push(['oldoff',t('roff'),1]);
+ if(S.moved)A.push(['press',t('rpress'),S.step=='try'&&!S.pressed]);
+ if(S.step=='home'){A.push(['time',S.now<n.a-10?t('reve'):S.now<n.a?t('rbed'):t('rmor')]);if(off&&!S.ask)A.push(['kidask',t('rask')])}
+ $('acts').innerHTML=A.map(a=>`<button data-a="${a[0]}" id="r-${a[0]}" class="${a[2]?'go':''}">${a[1]}</button>`).join('')||`<button disabled>${t('rnone')}</button>`;
+ $('stick').hidden=!S.stick||S.moved;
+}
+const bar=()=>`<div class="bar" role="img" aria-label="${t('stepn',STEPS.indexOf(S.step)+1,6)}">${STEPS.map((_,i)=>`<i class="${i<=STEPS.indexOf(S.step)?'d':''}"></i>`).join('')}</div>`;
+const H=t=>`<h2 tabindex="-1">${t.replace(/Wi-Fi/g,'<span style="white-space:nowrap">Wi-Fi</span>')}</h2>`;
+const time=(id,l,v)=>`<label class="f">${l}<input type="time" id="${id}" value="${hhmm(v)}" required></label>`;
+const V={
+card:()=>`<div class="card"><h2 tabindex="-1">${t('ch')}</h2><p>${t('c0')}</p><ol><li>${t('c1')}</li><li>${t('c2')}</li><li>${t('c3')}</li></ol>${qr(t('qr1'))}</div>
+ <p class="mute">${S.plug?t('c4'):busy=='plug'?t('c5'):t('c6')}</p><button class="main" data-a="scan" ${S.plug?'':'disabled'}>${t('scan')}</button>`,
+net:()=>`${bar()}${H(t('n1'))}<p>${t('n2')}</p>
+ <div class="list" role="radiogroup" aria-label="${t('n3')}">${NETS.map((n,i)=>`<label class="row"><span>${n}</span><input type="radio" name="net" id="net${i}" value="${n}" ${S.net==n?'checked':''}></label>`).join('')}</div>
+ ${S.net?`<label class="f">${t('n4',S.net)}<input id="pw" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(pw)}"></label>${err?`<p class="err" role="alert">${t(err,S.net)}</p>`:`<p class="mute">${t('n5')}</p>`}<button class="main" data-a="join" ${busy?'disabled':''}>${busy?t('n6'):t('cont')}</button>`:''}`,
+bed:()=>`${bar()}${H(t('b1'))}<p>${t('b2',S.net)}</p><div class="two">${time('from',t('offat'),S.kids.from)}${time('to',t('onat'),S.kids.to)}</div><p class="mute">${t('b3')}</p><button class="main" data-a="bedok">${t('b4')}</button>`,
+old:()=>`${bar()}${busy=='move'?`${H(t('o1'))}<p>${t('o2',S.net)}</p>`:`${H(t('o3'))}<p>${t('o4')}</p>
+ <div class="list">${[['btn',t('h1'),t('h1t')],['app',t('h2'),t('h2t')],['dk',t('h3'),t('h3t')]].map(h=>`<button class="row" data-a="how" data-v="${h[0]}" aria-expanded="${S.how==h[0]}"><span>${h[1]}${S.how==h[0]?`<small>${h[2]}</small>`:''}</span></button>`).join('')}</div>
+ <p class="mute">${t('o5')}</p><button class="link" data-a="later">${t('o6')}</button>`}`,
+try:()=>`${bar()}${H(S.pressed?t('t1'):t('t2'))}${S.pressed?`<p>${t('t3')}</p><button class="main" data-a="next">${t('cont')}</button>`:`<p>${t('t4',DEV.length)}</p><p class="mute">${t('t5')}</p><button class="link" data-a="next">${t('t6')}</button>`}`,
+gadgets:()=>`${bar()}${H(t('g1'))}<p>${t('g2')}</p>${nightList(DEV.filter(d=>d[1]))}<button class="main" data-a="done">${t('fin')}</button>`,
+home:()=>S.who==-2?addKid():S.who>=0?kid():S.tab=='bed'?bedtime():S.tab=='wifi'?wifi():home()};
+const nightList=l=>`<div class="list">${l.map(d=>`<label class="row"><span>${t('d'+d[0])}<small>${S.night.includes(d[0])?t('ny'):t('nn')}</small></span><input type="checkbox" id="n-${d[0]}" data-night="${d[0]}" ${S.night.includes(d[0])?'checked':''}></label>`).join('')}</div>`;
+const tabs=()=>`<nav>${[['home',t('home')],['bed',t('bed')],['wifi','Wi\u2011Fi']].map(t=>`<button data-a="tab" data-v="${t[0]}" id="t-${t[0]}" ${S.tab==t[0]?'aria-current="page"':''}>${t[1]}</button>`).join('')}</nav>`;
+const more=(s,i)=>s.k=='pause'?'':`<button class="sub" data-a="more" data-v="${i}">${t('more')}</button>`;
+function home(){const s=state(S.kids),n=Math.max(0,S.now-4*1440+330);const ads=Math.round(12+n*1.6);
+ return tabs()+(S.ask?`<div class="warn" role="alert"><h3>${t('a1')}</h3><div class="two"><button data-a="yes">${t('yes')}</button><button data-a="no">${t('no')}</button></div></div>`:'')
+ +(S.moved?'':`<div class="warn"><h3>${t('w1')}</h3><p>${t('w2')}</p><button data-a="finish">${t('w3')}</button></div>`)
+ +(S.moved?`<div class="big"><div><h2 tabindex="-1">${t('kids')}</h2><p>${say(s)}</p></div>${s.k=='sleep'?'':`<button data-a="pauseall">${s.k=='pause'?t('endb'):t('p30')}</button>`}${more(s,-1)}</div>`:H(t('almost')))
+ +(msg?`<p role="status">${t(msg[0],clock(msg[1]||0))}</p>`:'')
+ +(S.moved?`<div class="list">${S.people.map((p,i)=>`<button class="row" data-a="kid" data-v="${i}"><span>${esc(p.name)}<small>${say(state(p.rule))}</small></span></button>`).join('')}<button class="row" data-a="addkid"><span>${t('add')}<small>${t('add2')}</small></span></button></div>`:'')
+ +`<div class="list"><div class="row"><span>${t('ok')}</span></div><div class="row"><span>${t('sec')}<small>${t('sec2')}</small></span></div><button class="row" data-a="ads"><span>${S.adsOff>S.now?t('adt',clock(S.adsOff)):t('adn',ads)}<small>${S.adsOff>S.now?t('ad1'):t('ad2')}</small></span></button></div>`}
+function bedtime(){return`${tabs()}${H(t('bed'))}<div class="two">${time('from',t('sch'),S.kids.from)}${time('wknd',t('wk'),S.kids.wknd)}</div>${time('to',t('onat'),S.kids.to)}<h3>${t('stays')}</h3>${nightList(DEV)}`}
+function wifi(){return`${tabs()}${H('Wi-Fi')}<div class="list"><div class="row"><span>${NETS[0]}<small>${S.moved?t('wf1'):t('wf2')}</small></span></div><div class="row"><span>${t('gup')}<small>${t('gup2')}</small></span></div><label class="row"><span>${t('gst')}<small>${S.guest?t('gst1'):t('off')}</small></span><input type="checkbox" id="guest" ${S.guest?'checked':''}></label></div>${S.guest?`<h3>${t('gst2')}</h3>${qr(t('qr2'))}`:''}`}
+function addKid(){const free=DEV.filter(d=>!d[1]&&!owner(d[0]));return`<button class="link" data-a="back">${t('back')}</button>${H(t('add'))}<label class="f">${t('name')}<input id="kname" maxlength="24" autocomplete="off"></label><h3>${t('k1')}</h3>${free.length?`<div class="list">${free.map(d=>`<label class="row"><span>${t('d'+d[0])}</span><input type="checkbox" class="kd" id="k-${d[0]}" value="${d[0]}"></label>`).join('')}</div>`:`<p>${t('k2')}</p>`}<p class="err" id="kerr" role="alert"></p><button class="main" data-a="savekid">${t('save')}</button>`}
+function kid(){const p=S.people[S.who],s=state(p.rule);return`<button class="link" data-a="back">${t('back')}</button><div class="big"><div><h2 tabindex="-1">${esc(p.name)}</h2><p>${say(s)}</p></div>${S.kids.pause>S.now?`<p>${t('k5')}</p>`:s.k=='sleep'?'':`<button data-a="pausekid">${p.rule.pause>S.now?t('endb'):t('p30')}</button>`}${more(s,S.who)}</div><h3>${t('bed')}</h3><div class="two">${time('from',t('sch'),p.rule.from)}${time('wknd',t('wk'),p.rule.wknd)}</div>${time('to',t('onat'),p.rule.to)}<h3>${t('devs')}</h3><div class="list">${p.devs.map(d=>`<div class="row"><span>${t('d'+d)}</span></div>`).join('')}</div><button class="link" data-a="delkid">${t('rem',esc(p.name))}</button>`}
+function log(){
+ const rows=S.log.map((l,i)=>[t('_'+l.s),S.log[i+1]?Math.round((S.log[i+1].t-l.t)/1000)+' s':t('z5')]);
+ $('log').innerHTML=`<p>${t('z1')}</p><table>${rows.map(r=>`<tr><td>${r[0]}</td><td>${r[1]}</td></tr>`).join('')}</table><p>${t('z2',S.tries)}</p><p style="display:flex;gap:8px;flex-wrap:wrap;margin-top:12px"><button data-a="reset">${t('z3')}</button><button data-a="skip">${t('z4')}</button></p>`}
+function draw(focus){
+ const id=document.activeElement?.id;scene();$('view').innerHTML=V[S.step]();log();
+ if(focus)$('view').querySelector('h2')?.focus({preventScroll:true});else if(id)$(id)?.focus({preventScroll:true});
+ window.claude?.hot?.snapshot(()=>S)}
+const scope=()=>S.who>=0?S.people[S.who].rule:S.kids;
+const extend=(r,m)=>{const w=nightOf(r);r.extra=Math.max(S.now,w.a,r.extra)+m};
+const move=()=>wait('move',2200,()=>{S.moved=1;S.stick=0;S.pressed=0;go('try')});
+const act={
+plug(){wait('plug',2600,()=>{S.plug=1;draw()})},scan(){go('net')},stick(){S.stick=!S.stick;draw()},
+join(){const v=$('pw').value;pw=v;err='';wait('join',1100,()=>{if(S.net==NETS[0]&&v.trim()=='sunny-otter-42'){pw='';S.stick=0;go('bed')}else{S.tries++;err=v?'e1':'e2';draw();$('pw').focus()}})},
+bedok(){S.kids.wknd=S.kids.from;go('old')},how(v){S.how=S.how==v?'':v;draw()},
+oldoff(){S.oldOff=1;move()},later(){go('home')},finish(){go('old')},
+press(){if(!S.moved)return;S.kids.pause=S.kids.pause>S.now?0:S.now+30;if(S.kids.pause)S.pressed=1;draw()},
+next(){S.kids.pause=0;go('gadgets')},done(){S.tab='home';go('home')},
+time(){const n=nightOf(S.kids);S.now=S.now<n.a-10?n.a-10:S.now<n.a?n.a:n.b;S.ask=0;msg='';draw()},
+kidask(){S.ask=1;S.tab='home';S.who=-1;draw()},no(){S.ask=0;msg=['m1'];draw()},
+yes(){S.ask=0;const r=owner('tab')?.rule||S.kids;if(tablet().k=='pause'){S.kids.pause=0;r.pause=0;msg=['m2']}else{extend(r,15);msg=['m3',r.extra]}draw()},
+pauseall(){act.press()},pausekid(){const r=scope();r.pause=r.pause>S.now?0:S.now+30;draw()},
+more(){const r=scope();extend(r,30);msg='';draw()},
+tab(v){S.tab=v;msg='';draw()},ads(){S.adsOff=S.adsOff>S.now?0:S.now+10;draw()},
+kid(v){S.who=+v;draw(1);scrollTo(0,0)},addkid(){S.who=-2;draw(1);scrollTo(0,0)},back(){S.who=-1;draw(1)},
+savekid(){const name=$('kname').value.trim(),devs=[...document.querySelectorAll('.kd:checked')].map(e=>e.value);if(!name||!devs.length){$('kerr').textContent=name?t('k3'):t('k4');return}S.people.push({name,devs,rule:{...S.kids,pause:0}});S.who=-1;draw(1)},
+delkid(){S.people.splice(S.who,1);S.who=-1;draw(1)},
+reset(){clearTimeout(timer);busy=pw=err=msg='';S=fresh();draw(1);scrollTo(0,0)},
+skip(){clearTimeout(timer);busy='';Object.assign(S,{plug:1,net:NETS[0],oldOff:1,moved:1,stick:0,tab:'home',who:-1});go('home')}};
+document.addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b&&!b.disabled)act[b.dataset.a](b.dataset.v)});
+document.addEventListener('keydown',e=>{if(e.key=='Enter'&&e.target.id=='pw'&&!busy)act.join()});
+document.addEventListener('input',e=>{if(e.target.id=='pw')pw=e.target.value});
+document.addEventListener('change',e=>{const t=e.target;
+ if(t.name=='net'){S.net=t.value;err='';draw()}
+ else if(t.type=='time'){if(t.value){scope()[t.id]=toMin(t.value);scope().extra=0}scene()}
+ else if(t.dataset.night){const d=t.dataset.night;S.night=t.checked?[...S.night,d]:S.night.filter(x=>x!=d);draw()}
+ else if(t.id=='guest'){S.guest=t.checked;draw()}});
+$('lang').innerHTML=Object.entries(LN).map(([k,v])=>`<option value="${k}" ${k==lang?'selected':''}>${v}</option>`).join('');
+$('lang').addEventListener('change',e=>{setLang(e.target.value);try{localStorage.setItem('lang',lang)}catch{}draw()});
+const start=d=>{setLang(lang);if(d&&d.step)S={...fresh(),...d};draw();if(S.step=='old'&&S.oldOff&&!S.moved)move()};
+const hot=window.claude?.hot;hot?.ready?hot.ready(start):start(hot?.data);
+}</script></body></html>
