@@ -441,6 +441,10 @@ Roughly in the order I would do them.
 
 ## Ideas (not decided)
 
+- **A router for families, built on EZ-WRT.** The plan and a clickable prototype
+  are in [family-router/](family-router/README.md). The prototype is not part of
+  the app, and nothing in the plan has been tried on a router.
+
 ### Salvaged from `copilot/refactor-openwrt-installation`
 
 That branch was never merged and had no PR. Its polling improvement is now on
