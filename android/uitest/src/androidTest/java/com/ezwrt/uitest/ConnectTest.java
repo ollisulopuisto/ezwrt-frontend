@@ -41,6 +41,12 @@ public class ConnectTest {
         }
         scrollTo(By.text("Update & Connect"), 1).get(0).click();
         scrollTo(By.textContains("Dads-iPhone"), 1);
+
+        // Google Play Services restart when they update themselves. Android
+        // then kills every app that is using them, so ours must not.
+        device.executeShellCommand("am force-stop com.google.android.gms");
+        SystemClock.sleep(3_000);
+        scrollTo(By.textContains("Dads-iPhone"), 1);
     }
 
     private void allowLocalNetworkIfAsked() {

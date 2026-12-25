@@ -23,6 +23,9 @@ Fixed:
 - A read that began before a change, or before switching routers, could overwrite
   the newer state on screen.
 - QR codes garbled accented letters and gave open networks a password.
+- **Android closed the app when Google Play Services restarted.** AppCompat loads
+  an emoji font from them at startup, which the web page never uses. That loader
+  is gone. CI caught this, and now restarts Play Services in the login test.
 - The app only used `/ubus` of its own page by host name, ignoring the port.
 
 Security:
