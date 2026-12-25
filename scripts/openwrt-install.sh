@@ -62,7 +62,7 @@ sha256_of() { # sha256_of <file> -> prints hash, or fails
 echo ">>> EZ-WRT Installer"
 echo ">>> Step 1: Installing required packages..."
 apk update
-apk add uhttpd uhttpd-mod-ubus rpcd
+apk add uhttpd uhttpd-mod-ubus rpcd rpcd-mod-luci
 
 echo ">>> Step 2: Writing ACL file to $ACL_FILE..."
 mkdir -p "$ACL_DIR"
@@ -78,7 +78,8 @@ cat > "$ACL_FILE" << 'EOF'
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
-        "dhcp": [ "ipv4leases" ]
+        "dhcp": [ "ipv4leases" ],
+        "luci-rpc": [ "getDHCPLeases" ]
       }
     },
     "write": {

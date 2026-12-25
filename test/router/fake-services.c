@@ -59,6 +59,11 @@ static int handle(struct ubus_context *ctx, struct ubus_object *obj,
 			return UBUS_STATUS_NOT_FOUND;
 		return reply(ctx, req, "{\"up\":true,\"statistics\":{\"rx_bytes\":52428800,\"tx_bytes\":10485760}}");
 	}
+	/* rpcd-mod-luci: MACs in capitals, no hostname when there is none. */
+	if (!strcmp(obj->name, "luci-rpc"))
+		return reply(ctx, req, "{\"dhcp_leases\":["
+			"{\"expires\":3600,\"hostname\":\"Dads-iPhone\",\"macaddr\":\"00:11:22:33:44:55\",\"ipaddr\":\"192.168.1.121\"},"
+			"{\"expires\":3600,\"macaddr\":\"AA:BB:CC:DD:EE:FF\",\"ipaddr\":\"192.168.1.142\"}]}");
 	/* odhcpd: bare hex MAC, and the IP is called "address". */
 	if (!strcmp(obj->name, "dhcp"))
 		return reply(ctx, req, "{\"interface\":{\"br-lan\":{\"leases\":["
@@ -79,12 +84,13 @@ static int handle(struct ubus_context *ctx, struct ubus_object *obj,
 OBJ(iface, "network.interface", M("status"), M("up"), M("down"));
 OBJ(netdev, "network.device", M("status"));
 OBJ(dhcp, "dhcp", M("ipv4leases"));
+OBJ(luci, "luci-rpc", M("getDHCPLeases"));
 OBJ(sys, "system", M("info"), M("reboot"));
 OBJ(svc, "service", M("event"));
 
 int main(void)
 {
-	struct ubus_object *all[] = { &iface, &netdev, &dhcp, &sys, &svc };
+	struct ubus_object *all[] = { &iface, &netdev, &dhcp, &luci, &sys, &svc };
 	struct ubus_context *ctx;
 	size_t i;
 

@@ -1,58 +1,25 @@
-import React from 'react';
-import { useStore } from '../store/useStore';
+import type { FC } from 'react';
+import { useLocked, useStore } from '../store/useStore';
+import { Module, Pill } from './Module';
 
-export const GuestWifiModule: React.FC = () => {
-  // Performance optimization: Subscribe using granular selectors.
-  // Calling useStore() with no arguments subscribes GuestWifiModule to every store update
-  // (such as trafficHistory, uptime, and devices on each 15s poll).
-  // Granular selectors ensure GuestWifiModule only re-renders when guest WiFi status,
-  // wireless config, guest section, or pending apply state change.
-  const guestWifiEnabled = useStore((s) => s.guestWifiEnabled);
+export const GuestWifiModule: FC = () => {
+  const guest = useStore((s) => (s.guestWifiSection ? s.wifiConfig?.[s.guestWifiSection] : undefined));
+  const enabled = useStore((s) => s.guestWifiEnabled);
   const toggleGuestWifi = useStore((s) => s.toggleGuestWifi);
-  // Select the guest fields themselves as primitives. Every 15s poll replaces
-  // wifiConfig with a freshly parsed object, so selecting the object would
-  // re-render on every poll even when nothing about the guest network changed.
-  const guestSsid = useStore((s) =>
-    s.guestWifiSection ? s.wifiConfig?.[s.guestWifiSection]?.ssid : undefined
-  );
-  const guestKey = useStore((s) =>
-    s.guestWifiSection ? s.wifiConfig?.[s.guestWifiSection]?.key : undefined
-  );
-  const hasGuest = useStore((s) =>
-    s.guestWifiSection ? !!s.wifiConfig?.[s.guestWifiSection] : false
-  );
-  const pendingApply = useStore((s) => s.pendingApply);
+  const locked = useLocked();
 
-  if (!hasGuest) return null;
+  if (!guest) return null;
 
   return (
-    <div className="module guest-wifi">
-      <div className="module-header">
-        <h2>Guest WiFi</h2>
-        <div className={`status-pill ${guestWifiEnabled ? 'active' : 'inactive'}`}>
-          {guestWifiEnabled ? 'ON' : 'OFF'}
-        </div>
-      </div>
-      <p className="description">Provide internet access to visitors without sharing your main password.</p>
-      
-      <div className="guest-info">
-        <div className="info-row">
-          <label>Network Name:</label>
-          <span>{guestSsid}</span>
-        </div>
-        <div className="info-row">
-          <label>Password:</label>
-          <span>{guestKey}</span>
-        </div>
-      </div>
-
-      <button 
-        onClick={toggleGuestWifi} 
-        disabled={!!pendingApply}
-        className={`btn-primary ${guestWifiEnabled ? 'btn-danger' : 'btn-success'}`}
-      >
-        {guestWifiEnabled ? 'Turn Off Guest WiFi' : 'Turn On Guest WiFi'}
+    <Module title="Guest WiFi" className="guest-wifi" aside={<Pill on={enabled}>{enabled ? 'ON' : 'OFF'}</Pill>}>
+      <p className="hint">Provide internet access to visitors without sharing your main password.</p>
+      <dl className="facts">
+        <div><dt>Network Name</dt><dd>{guest.ssid}</dd></div>
+        <div><dt>Password</dt><dd>{guest.key ?? 'None'}</dd></div>
+      </dl>
+      <button onClick={toggleGuestWifi} disabled={locked} className={enabled ? 'btn-danger' : 'btn-success'}>
+        {enabled ? 'Turn Off Guest WiFi' : 'Turn On Guest WiFi'}
       </button>
-    </div>
+    </Module>
   );
 };

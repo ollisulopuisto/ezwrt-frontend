@@ -1,6 +1,9 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fork, type ChildProcess } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { ubusClient, UbusClient } from './UbusClient';
+import { RouterReader } from '../store/routerData';
+import { DEFAULT_BEDTIME, readBedtime, readPeople } from '../utils/people';
 
 /**
  * The contract between the client and a router.
@@ -31,13 +34,11 @@ const raw = (session: string, object: string, method: string, args: object) =>
 
 /** A client with its own session, like a second browser or a reloaded page. */
 const connect = async (password = 'admin') => {
-  vi.resetModules();
-  const { ubusClient } = await import('./UbusClient');
-  ubusClient.setBaseUrl(URL);
-  ubusClient.setCredentials('root', password);
-  return ubusClient;
+  const client = new UbusClient();
+  client.connect(URL, 'root', password);
+  return client;
 };
-type Client = Awaited<ReturnType<typeof connect>>;
+type Client = UbusClient;
 
 const values = async (client: Client, config: string) =>
   (await client.call<{ values: Record<string, Record<string, unknown>> }>('uci', 'get', { config })).values;
@@ -89,7 +90,8 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
     });
 
     it('reports a dead session, an ungranted method and an unknown object as errors', async () => {
-      const session = await client.login('root', 'admin');
+      await client.getSystemStatus();
+      const session = (client as unknown as { sessionId: string }).sessionId;
       expect((await raw('f'.repeat(32), 'uci', 'get', { config: 'wireless' })).error.code).toBe(-32002);
       expect((await raw(session, 'uci', 'state', {})).error.code).toBe(-32002);
       expect((await raw(session, 'nosuch', 'get', {})).error.code).toBe(-32000);
@@ -131,7 +133,7 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
     });
 
     it('resolves the WAN device rather than guessing', async () => {
-      const device = await client.getWanDevice();
+      const { l3_device: device } = await client.getInterfaceStatus('wan');
       expect(device).toBe('eth1');
       expect((await client.getNetworkStats(device!)).statistics!.rx_bytes).toBeGreaterThan(0);
       await expect(client.getNetworkStats('wan0')).rejects.toThrow(/not found/);
@@ -142,6 +144,26 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
       expect(await types('firewall')).toContain('defaults');
       expect(await types('sqm')).toContain('queue');
     });
+  });
+
+  it('answers everything the dashboard shows in one request', async () => {
+    ubusClient.connect(URL, 'root', 'admin');
+    const reader = new RouterReader();
+    await reader.read([]);
+    const fetched = vi.spyOn(globalThis, 'fetch');
+    try {
+      const data = await reader.read([]);
+      expect(fetched).toHaveBeenCalledTimes(1);
+      expect(data).toMatchObject({
+        wifiConfig: { radio0: { band: '2g' } }, guestWifiSection: 'guest', flowOffloading: expect.any(Boolean),
+        adblockEnabled: expect.any(Boolean), sqmActive: false, vpnStatus: { up: false },
+        trafficTotal: { down: expect.any(Number), up: expect.any(Number) },
+      });
+      expect(data.devices.length).toBeGreaterThanOrEqual(2);
+      expect(data.uptime).toBeGreaterThanOrEqual(0);
+    } finally {
+      fetched.mockRestore();
+    }
   });
 
   describe('changes', () => {
@@ -157,33 +179,60 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
     });
 
     it('pauses, resumes and pauses a device again', async () => {
-      const rule = async () => (await values(await connect(), 'firewall')).block_001122334455;
       for (const block of [true, false, true]) {
         await client.toggleDeviceInternet(MAC, block);
         await applyAndConfirm(client);
-        expect(await rule()).toMatchObject({
-          '.type': 'rule', target: 'REJECT', src_mac: MAC, enabled: block ? '1' : '0',
+        const rule = { '.type': 'rule', src_mac: MAC, enabled: block ? '1' : '0' };
+        expect(await values(await connect(), 'firewall')).toMatchObject({
+          block_001122334455: { ...rule, target: 'REJECT' },
+          cut_block_001122334455: { ...rule, target: 'NOTRACK' },
         });
       }
     });
 
-    it('stores a bedtime schedule', async () => {
-      await client.setDeviceSchedule(MAC, '21:00', '07:00', true);
-      await applyAndConfirm(client);
-      expect((await values(client, 'firewall')).bedtime_001122334455).toMatchObject({
-        '.type': 'rule', src_mac: MAC, start_time: '21:00', stop_time: '07:00', enabled: '1',
-      });
+    it('stores, moves and removes a bedtime', async () => {
+      const read = async () => readBedtime(await values(await connect(), 'firewall'), '001122334455');
+      const weekend = { start: '22:00', stop: '08:00', days: ['Fri', 'Sat'] };
+      for (const bedtime of [DEFAULT_BEDTIME, weekend, DEFAULT_BEDTIME, null]) {
+        await client.setDeviceBedtime(MAC, bedtime);
+        await applyAndConfirm(client);
+        expect(await read()).toEqual(bedtime);
+      }
     });
 
-    it('adds a port forward as a redirect section', async () => {
-      await client.addFirewallRule({
-        name: 'NAS', src: 'wan', dest: 'lan', proto: 'tcp',
-        src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80',
-      });
+    it('keeps a person in the firewall rules, and removes every trace', async () => {
+      const read = async () => readPeople(await values(await connect(), 'firewall'));
+      const emma = {
+        id: 'emma1', name: 'Emma Ö.', macs: [MAC, 'aa:bb:cc:dd:ee:ff'], paused: false,
+        bedtime: { start: '21:30', stop: '06:45', days: ['Sun', 'Mon'].reverse() },
+      };
+      for (const person of [emma, { ...emma, paused: true }, { ...emma, macs: [MAC], bedtime: null }]) {
+        await client.savePerson(person);
+        await applyAndConfirm(client);
+        expect(await read()).toEqual([person]);
+      }
+      await client.deletePerson(emma.id);
       await applyAndConfirm(client);
-      expect((await values(client, 'firewall')).ezwrt_fwd_NAS).toMatchObject({
-        '.type': 'redirect', target: 'DNAT', src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80',
-      });
+      expect(Object.keys(await values(await connect(), 'firewall')).filter((name) => name.includes('emma1'))).toEqual([]);
+    });
+
+    it('adds, switches off and removes a port forward', async () => {
+      const id = Date.now().toString(36);
+      const section = `ezwrt_fwd_${id}`;
+      const rule = { name: 'My NAS', proto: 'tcp udp', src_dport: '8080', dest_ip: '192.168.1.100', dest_port: '80' };
+      const read = async () => (await values(await connect(), 'firewall'))[section];
+
+      await client.addPortForward(id, rule);
+      await applyAndConfirm(client);
+      expect(await read()).toMatchObject({ '.type': 'redirect', target: 'DNAT', src: 'wan', dest: 'lan', enabled: '1', ...rule });
+
+      await client.setPortForwardEnabled(section, false);
+      await applyAndConfirm(client);
+      expect(await read()).toMatchObject({ enabled: '0', ...rule });
+
+      await client.deletePortForward(section);
+      await applyAndConfirm(client);
+      expect(await read()).toBeUndefined();
     });
 
     it('reads adblock back as it was switched', async () => {
@@ -206,12 +255,12 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
       await client.toggleVpn(true, 'wg0');
       expect(await applyAndConfirm(client)).toBe('rollback');
       await client.setInterfaceUp(true, 'wg0');
-      expect(await client.getVpnStatus('wg0')).toMatchObject({ up: true });
+      expect(await client.getInterfaceStatus('wg0')).toMatchObject({ up: true });
 
       await client.toggleVpn(false, 'wg0');
       expect(await applyAndConfirm(client)).toBe('rollback');
       await client.setInterfaceUp(false, 'wg0');
-      expect(await client.getVpnStatus('wg0')).toMatchObject({ up: false });
+      expect(await client.getInterfaceStatus('wg0')).toMatchObject({ up: false });
     });
 
     it('says so when there is nothing to change', async () => {
@@ -223,7 +272,7 @@ describe(`router contract (${EXTERNAL ? 'real rpcd and uhttpd' : 'mock server'})
     it('fails when the staged edits were lost with their session', async () => {
       await client.setWifiConfig('guest', { ssid: `Lost-${Date.now()}` });
       (client as unknown as { sessionId: string }).sessionId = 'f'.repeat(32);
-      await expect(client.applyChanges(['wireless'])).rejects.toMatchObject({ code: 5 });
+      await expect(client.applyChanges(['wireless'])).rejects.toThrow(/session expired/);
     });
 
     it('does not carry a discarded edit into the next change', async () => {

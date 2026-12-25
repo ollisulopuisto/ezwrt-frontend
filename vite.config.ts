@@ -1,28 +1,34 @@
-import { defineConfig } from 'vite'
+import { defineConfig, type Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
+
+/**
+ * Only the app's own files run, and nothing can be sent anywhere but a router,
+ * whose address only the user knows. Not in dev, where Vite injects scripts.
+ */
+const contentSecurityPolicy: Plugin = {
+  name: 'content-security-policy',
+  apply: 'build',
+  transformIndexHtml: () => [{
+    tag: 'meta',
+    injectTo: 'head-prepend',
+    attrs: {
+      'http-equiv': 'Content-Security-Policy',
+      content: [
+        "default-src 'none'",
+        "script-src 'self'",
+        "style-src 'self'",
+        "img-src 'self' data:",
+        "connect-src 'self' http: https:",
+        "base-uri 'none'",
+        "form-action 'none'",
+      ].join('; '),
+    },
+  }],
+}
 
 // https://vite.dev/config/
 export default defineConfig({
-  plugins: [react()],
-  server: {
-    proxy: {
-      '/ubus': {
-        target: 'http://localhost:3001',
-        changeOrigin: true,
-        secure: false,
-      }
-    }
-  },
-  build: {
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (id.includes('node_modules/react') || id.includes('node_modules/react-dom')) {
-            return 'vendor-react'
-          }
-        }
-      }
-    },
-    chunkSizeWarningLimit: 1000,
-  }
+  // The router serves the app from /ezwrt/, the native apps from /.
+  base: './',
+  plugins: [react(), contentSecurityPolicy],
 })

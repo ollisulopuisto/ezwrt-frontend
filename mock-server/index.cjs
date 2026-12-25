@@ -233,14 +233,27 @@ const services = {
   },
   'network.device': {
     // Only the real WAN device reports stats, so a hardcoded guess fails here.
-    status: ({ name }) => name !== 'eth1' ? [NOT_FOUND] : [OK, { up: true, statistics: {
-      rx_bytes: 1024 * 1024 * 50 + uptimeSeconds() * 50000,
-      tx_bytes: 1024 * 1024 * 10 + uptimeSeconds() * 15000
-    } }]
+    status({ name }) {
+      if (name !== 'eth1') return [NOT_FOUND];
+      // Always rising, now faster, now slower, so that the chart has a shape.
+      const t = uptimeSeconds();
+      return [OK, { up: true, statistics: {
+        rx_bytes: Math.round(5e7 + 1.5e6 * t + 2.5e7 * Math.sin(t / 20)),
+        tx_bytes: Math.round(1e7 + 2.5e5 * t + 4e6 * Math.sin(t / 30))
+      } }];
+    }
   },
   system: {
     info: () => [OK, { uptime: uptimeSeconds(), load: [7864, 5242, 3276] }],
     reboot() { startTime = Date.now(); return [OK]; }
+  },
+  // rpcd-mod-luci: MACs in capitals, and no hostname when there is none.
+  'luci-rpc': {
+    getDHCPLeases: () => [OK, { dhcp_leases: [
+      { expires: 3600, hostname: 'Dads-iPhone', macaddr: '00:11:22:33:44:55', ipaddr: '192.168.1.121' },
+      { expires: 3600, macaddr: 'AA:BB:CC:DD:EE:FF', ipaddr: '192.168.1.142' },
+      { expires: 3600, hostname: 'Kids-PlayStation', macaddr: '11:22:33:44:55:66', ipaddr: '192.168.1.189' }
+    ] }]
   },
   // odhcpd: bare hex MACs, and the IP is called `address`.
   dhcp: {
@@ -262,9 +275,10 @@ function login({ username, password }) {
   return [OK, { ubus_rpc_session: sid, timeout: 300, expires: 300 }];
 }
 
-app.post('/ubus', (req, res) => {
-  const { jsonrpc, method, params, id } = req.body || {};
-  const fail = (error) => res.json({ jsonrpc: '2.0', id: id ?? null, error });
+/** Answers one JSON-RPC request. */
+function answer(request) {
+  const { jsonrpc, method, params, id } = request || {};
+  const fail = (error) => ({ jsonrpc: '2.0', id: id ?? null, error });
   if (jsonrpc !== '2.0' || typeof method !== 'string') return fail(RPC_ERRORS.parse);
   // uhttpd also has `list`; the app never uses it.
   if (method !== 'call') return fail(RPC_ERRORS.method);
@@ -279,7 +293,7 @@ app.post('/ubus', (req, res) => {
   // string (CodeQL: js/tainted-format-string).
   console.log('[ubus]', object, action, object === 'session' ? '***' : args);
 
-  const reply = (result) => res.json({ jsonrpc: '2.0', id, result });
+  const reply = (result) => ({ jsonrpc: '2.0', id, result });
   if (object === 'session' && action === 'login') return reply(login(args));
   if (!Object.hasOwn(services, object)) return fail(RPC_ERRORS.object);
 
@@ -287,6 +301,11 @@ app.post('/ubus', (req, res) => {
   if (!session || !mayCall(object, action)) return fail(RPC_ERRORS.access);
   const handler = Object.hasOwn(services[object], action) ? services[object][action] : null;
   return reply(handler ? handler(args, session, sid) : [METHOD_NOT_FOUND]);
+}
+
+// uhttpd takes one request or an array of them, and answers in kind.
+app.post('/ubus', ({ body }, res) => {
+  res.json(Array.isArray(body) ? body.map(answer) : answer(body));
 });
 
 // Loopback by default: this thing accepts config writes with fixed fake

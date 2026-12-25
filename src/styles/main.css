@@ -1,405 +1,281 @@
 :root {
-  /* Core Theme - Change these to rebrand */
-  --primary: #007bff;
-  --primary-hover: #0056b3;
-  --success: #28a745;
-  --danger: #dc3545;
+  color-scheme: light;
+  --primary: #0069d9;
+  --success: #1e7e34;
+  --danger: #c82333;
+  --on-accent: #fff;
   --warning: #ffc107;
   --bg: #f8f9fa;
-  --card-bg: #ffffff;
-  --surface-muted: #f1f3f5;
-  --surface-subtle: #f8f9fa;
+  --card-bg: #fff;
+  --surface: #f1f3f5;
   --text: #333;
-  --text-muted: #666;
-  --border: #eee;
-  --text-on-success: #ffffff;
-  --text-on-danger: #ffffff;
-  --btn-small-bg: #eee;
-  --input-border: #ccc;
+  --text-muted: #5f6770;
+  --border: #e3e6e9;
+  --input-border: #8d959d;
   --error-bg: #fff5f5;
-  --error-border: #fed7d7;
-  --guest-active-bg: #d4edda;
-  --guest-active-text: #155724;
-  --guest-inactive-bg: #f8d7da;
-  --guest-inactive-text: #721c24;
-  --inactive-pill-bg: #e9ecef;
-  --inactive-pill-text: #6c757d;
-  --bedtime-color: #667eea;
-  --font-main: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --error-border: #f1aeb5;
+  --on-bg: #d4edda;
+  --on-text: #155724;
+  --off-bg: #e9ecef;
+  --off-text: #495057;
+  --bedtime: #4f5fd0;
+  --chart-down: #257de0;
+  --chart-up: #f47230;
 }
 
 [data-theme="dark"] {
+  color-scheme: dark;
   --primary: #4da3ff;
-  --primary-hover: #2f8df1;
   --success: #3fbf62;
-  --danger: #f06272;
+  --danger: #ff8291;
+  --on-accent: #10151c;
   --warning: #ffcc4d;
   --bg: #12161d;
   --card-bg: #1c232e;
-  --surface-muted: #273241;
-  --surface-subtle: #222b37;
+  --surface: #273241;
   --text: #e6edf5;
   --text-muted: #9fb0c4;
   --border: #354355;
-  --text-on-success: #ffffff;
-  --text-on-danger: #ffffff;
-  --btn-small-bg: #2a3342;
-  --input-border: #44556b;
+  --input-border: #6d7f96;
   --error-bg: #3a1f24;
   --error-border: #7f3a44;
-  --guest-active-bg: #153d2b;
-  --guest-active-text: #8de3b1;
-  --guest-inactive-bg: #4c2228;
-  --guest-inactive-text: #ff9da7;
-  --inactive-pill-bg: #313b49;
-  --inactive-pill-text: #aebbc9;
-  --bedtime-color: #9bb4ff;
+  --on-bg: #153d2b;
+  --on-text: #8de3b1;
+  --off-bg: #313b49;
+  --off-text: #aebbc9;
+  --bedtime: #9bb4ff;
+  --chart-down: #338ced;
+  --chart-up: #e76624;
 }
+
+*,
+::before,
+::after { box-sizing: border-box; }
 
 body {
-  font-family: var(--font-main);
-  background-color: var(--bg);
   margin: 0;
-  padding: 0;
+  min-width: 320px;
+  background: var(--bg);
   color: var(--text);
+  font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-text-size-adjust: 100%;
 }
 
+h1, h2, h3, p, dl, dd, figure { margin: 0; }
+h1 { color: var(--primary); font-size: 2.6rem; line-height: 1.1; }
+h2 { font-size: 1.2rem; }
+h3 { font-size: 0.95rem; }
+
+/* The apps draw behind the status bar and the gesture area. */
 .container {
-  max-width: 600px; /* Default for mobile/narrow screens */
+  max-width: 600px;
   margin: 0 auto;
-  padding: 20px;
+  padding:
+    calc(20px + env(safe-area-inset-top))
+    calc(20px + env(safe-area-inset-right))
+    calc(20px + env(safe-area-inset-bottom))
+    calc(20px + env(safe-area-inset-left));
 }
+
+header, footer { text-align: center; }
+header { margin-bottom: 24px; }
+footer { margin-top: 40px; font-size: 0.8rem; }
+.subtitle, .hint, footer { color: var(--text-muted); }
+.hint { font-size: 0.85rem; }
+.theme-toggle { margin-top: 10px; }
+
+.column { display: grid; align-content: start; gap: 20px; }
+.column + .column { margin-top: 20px; }
 
 @media (min-width: 768px) {
-  .container {
-    max-width: 1200px; /* Wider for tablets and desktops */
+  .container:has(.column + .column) { max-width: 1200px; }
+
+  main:has(.column + .column) {
     display: grid;
-    grid-template-columns: 1fr 2fr; /* Example: two columns */
-    gap: 30px;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr);
+    column-gap: 30px;
   }
 
-  main {
-    display: contents; /* Allow main's children to participate in the grid */
-  }
-
-  header {
-    grid-column: 1 / -1; /* Header spans all columns */
-  }
-
-  footer {
-    grid-column: 1 / -1; /* Footer spans all columns */
-  }
-
-  .left-column {
-    grid-column: 1 / 2;
-  }
-
-  .right-column {
-    grid-column: 2 / 3;
-  }
+  .messages { grid-column: 1 / -1; }
+  .column + .column { margin-top: 0; }
 }
 
-header {
-  text-align: center;
-  margin-bottom: 30px;
+/* Controls */
+
+button, input, select {
+  min-height: 44px;
+  border-radius: 8px;
+  /* Phones zoom in on fields with text below 16px. */
+  font: inherit;
 }
 
-h1 { margin-bottom: 5px; color: var(--primary); }
-.subtitle { color: var(--text-muted); font-size: 0.9em; margin-top: 0; }
+button {
+  padding: 8px 16px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-weight: 600;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  button:hover:enabled { filter: brightness(0.94); }
+  [data-theme="dark"] button:hover:enabled { filter: brightness(1.12); }
+}
+
+button:disabled { opacity: 0.5; cursor: not-allowed; }
+:focus-visible { outline: 3px solid var(--primary); outline-offset: 2px; }
+
+.btn-primary, .btn-success, .btn-danger { border-color: transparent; color: var(--on-accent); }
+.btn-primary { background: var(--primary); }
+.btn-success { background: var(--success); }
+.btn-danger { background: var(--danger); }
+.btn-small { min-height: 36px; padding: 4px 12px; font-size: 0.85rem; }
+.btn-icon { padding: 0; min-width: 44px; border: 0; background: none; color: inherit; }
+
+.actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+form, .panel { display: grid; gap: 12px; }
+label { display: grid; gap: 4px; color: var(--text-muted); font-size: 0.85rem; }
+
+input:not([type="checkbox"]), select {
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--input-border);
+  background: var(--card-bg);
+  color: var(--text);
+  font-size: 1rem;
+}
+
+.check-option { display: flex; align-items: center; gap: 10px; min-height: 36px; color: var(--text); }
+.check-option input { flex: none; min-height: 0; width: 20px; height: 20px; margin: 0; accent-color: var(--primary); }
+.inline-field { grid-template-columns: 1fr auto; align-items: center; }
+
+/* Cards */
 
 .module {
-  background: var(--card-bg);
+  display: grid;
+  gap: 14px;
+  min-width: 0;
   padding: 20px;
   border-radius: 12px;
-  box-shadow: 0 4px 6px rgba(0,0,0,0.1);
-  margin-bottom: 20px;
+  background: var(--card-bg);
+  box-shadow: 0 1px 4px rgb(0 0 0 / 0.12);
 }
-
-h2 { margin-top: 0; font-size: 1.2em; border-bottom: 1px solid var(--border); padding-bottom: 10px; }
 
 .module-header {
   display: flex;
   justify-content: space-between;
   align-items: center;
-  margin-bottom: 15px;
-  border-bottom: 1px solid var(--border);
+  gap: 10px;
+  min-height: 46px;
   padding-bottom: 10px;
+  border-bottom: 1px solid var(--border);
 }
 
-.module-header h2 {
-  margin: 0;
-  border: none;
-  padding: 0;
-}
+.status-pill { padding: 4px 10px; border-radius: 12px; font-size: 0.75rem; font-weight: bold; }
+.status-pill.active { background: var(--on-bg); color: var(--on-text); }
+.status-pill.inactive { background: var(--off-bg); color: var(--off-text); }
 
-.btn-icon {
-  width: auto;
-  padding: 8px;
-  margin: 0;
-  background: transparent;
-  color: var(--text-muted);
-  border-radius: 50%;
+.facts { padding: 12px; border-radius: 8px; background: var(--surface); }
+.facts div { display: flex; justify-content: space-between; gap: 12px; }
+.facts dt { color: var(--text-muted); font-size: 0.85rem; }
+.facts dd { font-weight: bold; font-size: 0.9rem; overflow-wrap: anywhere; }
+
+.list { display: grid; gap: 12px; }
+
+.card {
   display: flex;
   align-items: center;
-  justify-content: center;
-  cursor: pointer;
-}
-
-.btn-icon:hover {
-  background: var(--surface-muted);
-  color: var(--danger);
-}
-
-.status-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
-  gap: 15px;
-  margin-bottom: 20px;
-}
-
-.status-card {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  background: var(--surface-muted);
-  padding: 12px;
+  gap: 8px;
+  padding: 8px 12px;
   border-radius: 10px;
+  background: var(--surface);
 }
 
-.status-card .stat {
-  display: flex;
-  flex-direction: column;
+.card-info { display: grid; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.card-info small { color: var(--text-muted); font-weight: normal; }
+button.card-info { padding: 4px 0; border: 0; background: none; text-align: left; }
+.card.off .card-info { opacity: 0.7; }
+
+.pause-card { overflow: hidden; border: 1px solid var(--border); border-radius: 10px; }
+.pause-card .card { border-left: 4px solid var(--success); border-radius: 0; }
+.pause-card .card.paused { border-left-color: var(--danger); background: var(--error-bg); }
+.pause-card .panel { padding: 14px; border-top: 1px solid var(--border); }
+.btn-pause { min-width: 44px; padding: 8px; }
+.bedtime-indicator { color: var(--bedtime); font-weight: bold; white-space: nowrap; }
+
+.day-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.day-chip { padding: 6px 12px; border-radius: 22px; background: none; color: var(--text-muted); font-size: 0.85rem; }
+.day-chip.on { border-color: var(--bedtime); background: var(--bedtime); color: var(--on-accent); }
+
+.wifi-section { display: grid; gap: 8px; overflow-wrap: anywhere; }
+.wifi-section + .wifi-section { padding-top: 14px; border-top: 1px dashed var(--border); }
+.wifi-section h3 { color: var(--text-muted); }
+
+/* Scanners need a light edge around the code, also in dark mode. */
+.qr-container { justify-self: center; text-align: center; color: var(--text-muted); font-size: 0.8rem; }
+.qr-container img { padding: 10px; border-radius: 8px; background: #fff; image-rendering: pixelated; }
+
+/* Status */
+
+.stats { display: flex; flex-wrap: wrap; gap: 10px; }
+.stats div { flex: 1 1 88px; padding: 10px 8px; border-radius: 10px; background: var(--surface); }
+.stats dt { color: var(--text-muted); font-size: 0.8rem; }
+.stats dd { font-weight: bold; white-space: nowrap; }
+
+.stats .down dt::before, .stats .up dt::before {
+  content: "";
+  display: inline-block;
+  width: 12px;
+  height: 3px;
+  margin-right: 4px;
+  border-radius: 2px;
+  vertical-align: middle;
 }
 
-.status-card label {
-  font-size: 0.75rem;
-  color: var(--text-muted);
-  text-transform: uppercase;
-}
+.stats .down dt::before { background: var(--chart-down); }
+.stats .up dt::before { background: var(--chart-up); }
 
-.status-card span {
-  font-size: 0.9rem;
-  font-weight: bold;
-  color: var(--text);
-}
-
-.status-card .stat-rx {
-  color: var(--primary);
-}
-
-.status-card .stat-tx {
-  color: var(--success);
-}
-
-.chart-container {
-  margin-top: 20px;
-  padding-top: 15px;
-  border-top: 1px solid var(--border);
-}
-
-.chart-container h3 {
-  font-size: 0.9rem;
-  color: var(--text-muted);
-  margin-bottom: 10px;
-}
+.chart-container { color: var(--text-muted); font-size: 0.8rem; }
 
 .traffic-chart {
-  background: var(--surface-subtle);
-  border-radius: 4px;
-}
-
-.traffic-line-rx {
-  stroke: var(--primary);
-}
-
-.traffic-line-tx {
-  stroke: var(--success);
-}
-
-.wifi-section {
-  border-bottom: 1px dashed var(--border);
-  padding: 10px 0;
-}
-
-.wifi-section:last-child { border-bottom: none; }
-
-.qr-container {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  margin: 15px 0;
-}
-
-.qr-container p { font-size: 0.8em; color: var(--text-muted); margin-top: 5px; }
-
-.status {
-  display: inline-block;
-  padding: 5px 15px;
-  border-radius: 20px;
-  font-weight: bold;
-  margin: 10px 0;
-}
-
-.status.on { background: var(--success); color: var(--text-on-success); }
-.status.off { background: var(--danger); color: var(--text-on-danger); }
-
-button {
   display: block;
   width: 100%;
-  padding: 12px;
-  border: none;
-  border-radius: 8px;
-  font-weight: bold;
-  cursor: pointer;
-  margin-top: 10px;
-  transition: background-color 0.2s, opacity 0.2s;
+  height: 100px;
+  margin-top: 6px;
+  border-bottom: 1px solid var(--border);
+  overflow: visible;
+  touch-action: pan-y;
 }
 
-button:active { opacity: 0.8; }
+.traffic-chart * { fill: none; stroke-width: 2; stroke-linejoin: round; stroke-linecap: round; vector-effect: non-scaling-stroke; }
+.traffic-chart .line-down { stroke: var(--chart-down); }
+.traffic-chart .line-up { stroke: var(--chart-up); }
+.traffic-chart .crosshair { stroke: var(--border); stroke-width: 1; }
 
-.btn-primary {
-  background: var(--primary);
-  color: var(--text-on-success);
-}
+/* Messages: always in view, wherever the button that caused them is. */
 
-.btn-primary:hover {
-  background: var(--primary-hover);
-}
+.messages { position: sticky; top: env(safe-area-inset-top); z-index: 10; }
 
-.btn-success { background: var(--success); color: var(--text-on-success); }
-.btn-danger { background: var(--danger); color: var(--text-on-danger); }
-
-.btn-small {
-  width: auto;
-  padding: 5px 10px;
-  font-size: 0.8em;
-  margin-top: 0;
-  background: var(--btn-small-bg);
-  color: var(--text);
-}
-
-.theme-toggle {
-  margin: 10px auto 0;
-}
-
-input {
-  display: block;
-  width: 100%;
-  padding: 10px;
-  margin-bottom: 10px;
-  border: 1px solid var(--input-border);
-  border-radius: 6px;
-  box-sizing: border-box;
-  background: var(--card-bg);
-  color: var(--text);
-}
-
-.setup-form {
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-}
-
-.setup-hint {
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  color: var(--text-muted);
-}
-
-.setup-backup-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.setup-message {
-  color: var(--success);
-}
-
-.loading, .error {
-  text-align: center;
-  padding: 20px;
-  border-radius: 8px;
-  margin-bottom: 20px;
-}
-
-.error {
-  background: var(--error-bg);
-  color: var(--danger);
-  border: 1px solid var(--error-border);
-}
-
-footer { text-align: center; color: var(--text-muted); font-size: 0.8em; margin-top: 40px; }
-
-/* Pending apply: sticky so the countdown stays reachable while scrolling. */
-.apply-banner {
-  position: sticky;
-  top: 0;
-  z-index: 10;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px;
+.notice, .apply-banner, .loading {
   margin-bottom: 20px;
   border-radius: 8px;
   background: var(--card-bg);
-  border: 2px solid var(--warning);
-  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.15);
+  box-shadow: 0 2px 12px rgb(0 0 0 / 0.2);
 }
 
-.apply-banner.urgent {
-  border-color: var(--danger);
-}
+.notice, .loading { padding: 10px 16px; }
+.notice { display: flex; justify-content: space-between; align-items: center; gap: 10px; border: 1px solid var(--success); }
+.notice.error { border-color: var(--error-border); background: var(--error-bg); color: var(--danger); }
+.loading { text-align: center; }
 
-.apply-banner-text {
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-}
-
-.apply-banner-text span {
-  color: var(--text-muted);
-  font-size: 0.9em;
-}
-
-.apply-countdown {
-  height: 4px;
-  border-radius: 2px;
-  background: var(--surface-muted);
-  overflow: hidden;
-}
-
-.apply-countdown-bar {
-  height: 100%;
-  background: var(--warning);
-  transition: width 0.25s linear;
-}
-
-.apply-banner.urgent .apply-countdown-bar {
-  background: var(--danger);
-}
-
-.apply-banner-actions {
-  display: flex;
-  gap: 8px;
-  flex-wrap: wrap;
-  align-items: center;
-}
-
-.apply-banner-actions .btn-primary {
-  flex: 1;
-  min-width: 200px;
-}
-
-@media (min-width: 768px) {
-  /* main uses display:contents, so the banner is a grid item of .container. */
-  .apply-banner {
-    grid-column: 1 / -1;
-  }
-}
-
-button:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
-}
+.apply-banner { display: grid; gap: 10px; padding: 16px; border: 2px solid var(--warning); }
+.apply-banner.urgent { border-color: var(--danger); }
+.apply-banner-text { display: grid; gap: 4px; }
+.apply-banner-text span { color: var(--text-muted); font-size: 0.9rem; }
+.apply-countdown { height: 4px; border-radius: 2px; background: var(--surface); overflow: hidden; }
+.apply-countdown-bar { height: 100%; background: var(--warning); transition: width 0.25s linear; }
+.urgent .apply-countdown-bar { background: var(--danger); }
+.apply-banner-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.apply-banner-actions .btn-success { flex: 1; }

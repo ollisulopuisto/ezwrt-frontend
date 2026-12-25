@@ -39,6 +39,12 @@ jobs:
     - name: Build debug and minified release
       working-directory: android
       run: ./gradlew assembleDebug assembleRelease
+    - name: Check that the app does not load fonts from Google Play Services
+      run: |
+        "$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)/aapt2" dump xmltree --file AndroidManifest.xml \
+          android/app/build/outputs/apk/release/app-release-unsigned.apk >manifest.txt
+        grep -q androidx.startup.InitializationProvider manifest.txt
+        if grep EmojiCompat manifest.txt; then exit 1; fi
 
   # Logs in to the mock router from the app itself. Android 17 is the first
   # version to ask before an app may use the local network.

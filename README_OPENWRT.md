@@ -36,7 +36,7 @@ another computer, keep websites out altogether by ending the command with
 Ensure you have the ubus HTTP bridge installed:
 ```bash
 apk update
-apk add uhttpd uhttpd-mod-ubus rpcd
+apk add uhttpd uhttpd-mod-ubus rpcd rpcd-mod-luci
 ```
 
 ### 2. Configure ACL (Access Control List)
@@ -54,7 +54,8 @@ Create a new ACL file at `/usr/share/rpcd/acl.d/ezwrt.json` to grant the fronten
         "network.interface": [ "status" ],
         "network.device": [ "status" ],
         "system": [ "info" ],
-        "dhcp": [ "ipv4leases" ]
+        "dhcp": [ "ipv4leases" ],
+        "luci-rpc": [ "getDHCPLeases" ]
       }
     },
     "write": {
@@ -173,14 +174,14 @@ What that settles, and what it does not:
 | Does `uci apply` see staged changes? | Yes, those of the same session |
 | Is the ACL sufficient, and does write-without-read work for `network`? | Yes to both |
 | Does an undone change stay undone? | Only if the session is dropped afterwards. rpcd stages the rejected edit again, so EZ-WRT logs in anew after every rollback |
-| Do services reload, do rules match, does WiFi come back? | **Not tested.** `network.interface`, `network.device`, `dhcp`, `system` and `service` are stand-ins in the container |
+| Do services reload, do rules match, does WiFi come back? | **Not tested.** `network.interface`, `network.device`, `luci-rpc`, `dhcp`, `system` and `service` are stand-ins in the container |
 
 **Still needs a router:** the last row, plus
 
 1. **Bedtime.** fw4's source supports `start_time`/`stop_time`, but the times may
    be read as UTC. Check with `fw4 print | grep -i -A2 'meta hour'`.
-2. **The device list.** It comes from odhcpd (`dhcp ipv4leases`). Stock OpenWrt
-   serves IPv4 leases from dnsmasq, in which case that list may be empty.
+2. **The device list.** It comes from LuCI's `rpcd-mod-luci`, which knows the
+   leases of dnsmasq (stock OpenWrt) and odhcpd. The container has a stand-in.
 3. **adblock.** The option name comes from the package source; not run.
 
 **Planned setup:** clone this repo onto the always-on Mac Studio and run the dev
