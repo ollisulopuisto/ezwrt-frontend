@@ -1,12 +1,7 @@
-import React, { useState } from 'react';
+import { useState, type FC } from 'react';
 import { DAYS, DEFAULT_BEDTIME, type Bedtime } from '../utils/people';
 
-interface FieldsProps {
-  value: Bedtime;
-  onChange: (value: Bedtime) => void;
-}
-
-export const BedtimeFields: React.FC<FieldsProps> = ({ value, onChange }) => (
+export const BedtimeFields: FC<{ value: Bedtime; onChange: (value: Bedtime) => void }> = ({ value, onChange }) => (
   <>
     <div className="day-chips">
       {DAYS.map((day) => {
@@ -27,16 +22,14 @@ export const BedtimeFields: React.FC<FieldsProps> = ({ value, onChange }) => (
         );
       })}
     </div>
-    <div className="schedule-form">
-      <label className="input-group">
-        <span>Starts</span>
-        <input type="time" value={value.start} onChange={(e) => onChange({ ...value, start: e.target.value })} />
-      </label>
-      <label className="input-group">
-        <span>Ends</span>
-        <input type="time" value={value.stop} onChange={(e) => onChange({ ...value, stop: e.target.value })} />
-      </label>
-    </div>
+    <label className="inline-field">
+      Starts
+      <input type="time" value={value.start} onChange={(e) => onChange({ ...value, start: e.target.value })} />
+    </label>
+    <label className="inline-field">
+      Ends
+      <input type="time" value={value.stop} onChange={(e) => onChange({ ...value, stop: e.target.value })} />
+    </label>
   </>
 );
 
@@ -46,14 +39,14 @@ interface FormProps {
   onSave: (bedtime: Bedtime | null) => void;
 }
 
-export const BedtimeForm: React.FC<FormProps> = ({ bedtime, disabled, onSave }) => {
+export const BedtimeForm: FC<FormProps> = ({ bedtime, disabled, onSave }) => {
   const [draft, setDraft] = useState(bedtime ?? DEFAULT_BEDTIME);
 
   return (
     <>
-      <p>Block internet from the evening of these days:</p>
+      <p className="hint">Block internet from the evening of these days:</p>
       <BedtimeFields value={draft} onChange={setDraft} />
-      <div className="form-actions">
+      <div className="actions">
         <button className="btn-small btn-primary" disabled={disabled || !draft.days.length} onClick={() => onSave(draft)}>
           {bedtime ? 'Save Bedtime' : 'Enable Bedtime'}
         </button>

@@ -18,7 +18,9 @@ final class ConnectTests: XCTestCase {
         type("admin", into: page.secureTextFields.firstMatch)
         page.buttons["Update & Connect"].tap()
 
-        let device = page.staticTexts.containing(NSPredicate(format: "label CONTAINS 'Dads-iPhone'")).firstMatch
+        // The name is part of a button, which VoiceOver reads as one element.
+        let device = page.descendants(matching: .any)
+            .matching(NSPredicate(format: "label CONTAINS 'Dads-iPhone'")).firstMatch
         XCTAssertTrue(device.waitForExistence(timeout: 30), "No devices from \(router): \(app.debugDescription)")
     }
 

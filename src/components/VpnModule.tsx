@@ -1,48 +1,27 @@
-import React from 'react';
-import { useStore } from '../store/useStore';
+import type { FC } from 'react';
+import { useLocked, useStore } from '../store/useStore';
+import { Module, Pill } from './Module';
 
-export const VpnModule: React.FC = () => {
-  // Performance optimization: Subscribe using granular selectors.
-  // Calling useStore() with no arguments subscribes VpnModule to every store update
-  // (such as trafficHistory, uptime, and devices on each 15s poll).
-  // Granular selectors prevent VpnModule from re-rendering during periodic polls
-  // when VPN status and apply state have not changed.
+export const VpnModule: FC = () => {
   const vpnStatus = useStore((s) => s.vpnStatus);
   const toggleVpn = useStore((s) => s.toggleVpn);
-  const pendingApply = useStore((s) => s.pendingApply);
+  const locked = useLocked();
 
   if (!vpnStatus) return null;
+  const { up, ip, uptime } = vpnStatus;
 
   return (
-    <div className="module vpn">
-      <div className="module-header">
-        <h2>Privacy (VPN)</h2>
-        <div className={`status-pill ${vpnStatus.up ? 'active' : 'inactive'}`}>
-          {vpnStatus.up ? 'PROTECTED' : 'UNPROTECTED'}
-        </div>
-      </div>
-      <p className="description">Encrypt your entire home network with WireGuard.</p>
-      
-      {vpnStatus.up && (
-        <div className="vpn-details">
-          <div className="info-row">
-            <label>VPN IP:</label>
-            <span>{vpnStatus.ip}</span>
-          </div>
-          <div className="info-row">
-            <label>Connection Time:</label>
-            <span>{Math.floor(vpnStatus.uptime / 60)} minutes</span>
-          </div>
-        </div>
+    <Module title="Privacy (VPN)" className="vpn" aside={<Pill on={up}>{up ? 'PROTECTED' : 'UNPROTECTED'}</Pill>}>
+      <p className="hint">Encrypt your entire home network with WireGuard.</p>
+      {up && (
+        <dl className="facts">
+          <div><dt>VPN IP</dt><dd>{ip}</dd></div>
+          <div><dt>Connection Time</dt><dd>{Math.floor(uptime / 60)} minutes</dd></div>
+        </dl>
       )}
-
-      <button 
-        onClick={toggleVpn} 
-        disabled={!!pendingApply}
-        className={`btn-primary ${vpnStatus.up ? 'btn-danger' : 'btn-success'}`}
-      >
-        {vpnStatus.up ? 'Disconnect VPN' : 'Connect VPN'}
+      <button onClick={toggleVpn} disabled={locked} className={up ? 'btn-danger' : 'btn-primary'}>
+        {up ? 'Disconnect VPN' : 'Connect VPN'}
       </button>
-    </div>
+    </Module>
   );
 };

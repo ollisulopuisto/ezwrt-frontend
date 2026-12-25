@@ -1,74 +1,95 @@
-import React, { useState, useMemo } from 'react';
-import { useStore } from '../store/useStore';
-import { wifiQrDataUrl } from '../utils/wifi';
+import { lazy, Suspense, useState, type FC, type SubmitEvent } from 'react';
+import { useLocked, useStore } from '../store/useStore';
+import type { WifiSection } from '../services/UbusClient';
+import { Module } from './Module';
 
-export const WiFiModule: React.FC = () => {
-  // Performance optimization: subscribe with granular selectors. The 15 s poll
-  // always replaces wifiConfig with a fresh object, and trafficHistory/uptime
-  // always change, so a whole-store subscription would re-render this module
-  // on every poll. Selecting only the fields it renders (plus the store now
-  // keeping references stable when a poll's data is unchanged) lets identical
-  // polls skip the render entirely.
-  const wifiConfig = useStore((s) => s.wifiConfig);
+const WifiQr = lazy(() => import('./WifiQr'));
+
+const BANDS: Record<string, string> = { '2g': '2.4GHz', '5g': '5GHz', '6g': '6GHz' };
+
+const WifiForm: FC<{ id: string; network: WifiSection; onDone: () => void }> = ({ id, network, onDone }) => {
   const updateWifi = useStore((s) => s.updateWifi);
-  const guestWifiSection = useStore((s) => s.guestWifiSection);
-  const pendingApply = useStore((s) => s.pendingApply);
-  const [editing, setEditing] = useState<string | null>(null);
-  const [ssid, setSsid] = useState('');
-  const [key, setKey] = useState('');
+  const locked = useLocked();
+  const [ssid, setSsid] = useState(network.ssid ?? '');
+  const [key, setKey] = useState(network.key);
 
-  // Performance optimization: Precompute and memoize QR code data URLs for
-  // each wireless section keyed by wifiConfig. Generating QR codes involves
-  // synchronous encoding and string allocations; memoizing prevents redundant
-  // calls on local state updates (such as typing into the SSID/key edit inputs).
-  const qrCodes = useMemo(() => {
-    if (!wifiConfig) return {};
-    const map: Record<string, string> = {};
-    Object.entries(wifiConfig).forEach(([id, conf]) => {
-      if (conf?.ssid) {
-        map[id] = wifiQrDataUrl(conf.ssid, conf.key);
-      }
+  const submit = async (e: SubmitEvent) => {
+    e.preventDefault();
+    const saved = await updateWifi(id, {
+      ...(ssid !== network.ssid && { ssid }),
+      ...(key !== network.key && { key }),
     });
-    return map;
-  }, [wifiConfig]);
-
-  if (!wifiConfig) return <div>Loading WiFi...</div>;
-
-  const sections = Object.entries(wifiConfig).filter(([, conf]) => conf.ssid);
-
-  // Section names are arbitrary (default_radio0, wifinet1, ...); the band comes
-  // from the radio the interface is attached to.
-  const bandLabel = (id: string, device?: string) => {
-    const radio = device || id;
-    const band = radio.includes('radio0') ? '2.4GHz' : radio.includes('radio1') ? '5GHz' : 'Wireless';
-    return id === guestWifiSection ? `${band} (Guest)` : band;
+    if (saved) onDone();
   };
 
   return (
-    <div className="module wifi">
-      <h2>WiFi Settings</h2>
-      {sections.map(([id, conf]) => (
-        <div key={id} className="wifi-section">
-          <h3>{bandLabel(id, conf.device)}</h3>
-          {editing === id ? (
-            <div className="wifi-form">
-              <input value={ssid} onChange={(e) => setSsid(e.target.value)} placeholder="SSID" />
-              <input value={key} onChange={(e) => setKey(e.target.value)} placeholder="Password" />
-              <button onClick={() => { updateWifi(id, ssid, key); setEditing(null); }} disabled={!!pendingApply}>Save</button>
-              <button onClick={() => setEditing(null)}>Cancel</button>
-            </div>
-          ) : (
-            <div className="wifi-info">
-              <p><strong>SSID:</strong> {conf.ssid}</p>
-              <div className="qr-container">
-                <img src={qrCodes[id] || ''} alt="WiFi QR" width="128" />
-                <p>Scan to Join</p>
-              </div>
-              <button onClick={() => { setEditing(id); setSsid(conf.ssid); setKey(conf.key); }}>Edit</button>
-            </div>
-          )}
-        </div>
-      ))}
-    </div>
+    <form onSubmit={submit}>
+      <label>
+        Network name
+        <input value={ssid} onChange={(e) => setSsid(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} required />
+      </label>
+      {/* An open network has no password, and needs more than one to become a closed one. */}
+      {key !== undefined && (
+        <label>
+          Password
+          <input value={key} onChange={(e) => setKey(e.target.value)} autoCapitalize="none" autoCorrect="off" spellCheck={false} autoComplete="off" required />
+        </label>
+      )}
+      <div className="actions">
+        <button type="submit" className="btn-primary" disabled={locked || (ssid === network.ssid && key === network.key)}>Save</button>
+        <button type="button" onClick={onDone}>Cancel</button>
+      </div>
+    </form>
+  );
+};
+
+export const WiFiModule: FC = () => {
+  const wifiConfig = useStore((s) => s.wifiConfig);
+  const guestWifiSection = useStore((s) => s.guestWifiSection);
+  const [open, setOpen] = useState<{ id: string; what: 'edit' | 'qr' } | null>(null);
+
+  if (!wifiConfig) return null;
+
+  const isOpen = (id: string, what: 'edit' | 'qr') => open?.id === id && open.what === what;
+
+  return (
+    <Module title="WiFi Settings" className="wifi">
+      {Object.entries(wifiConfig).map(([id, network]) => {
+        const { ssid, key, device = '', disabled } = network;
+        if (!ssid) return null;
+        // Which radio is which differs per router; the radio itself knows.
+        const band = BANDS[wifiConfig[device]?.band ?? ''] ?? 'WiFi';
+        const off = String(disabled) === '1';
+        return (
+          <div key={id} className="wifi-section">
+            <h3>
+              {band}
+              {id === guestWifiSection && ' (Guest)'}
+              {off && ', turned off'}
+            </h3>
+            {isOpen(id, 'edit') ? (
+              <WifiForm id={id} network={network} onDone={() => setOpen(null)} />
+            ) : (
+              <>
+                <p>{ssid}</p>
+                {isOpen(id, 'qr') && <Suspense><WifiQr ssid={ssid} wifiKey={key} /></Suspense>}
+                <div className="actions">
+                  <button className="btn-small" onClick={() => setOpen({ id, what: 'edit' })}>Edit</button>
+                  {!off && (
+                    <button
+                      className="btn-small"
+                      aria-expanded={isOpen(id, 'qr')}
+                      onClick={() => setOpen(isOpen(id, 'qr') ? null : { id, what: 'qr' })}
+                    >
+                      {isOpen(id, 'qr') ? 'Hide QR Code' : 'Show QR Code'}
+                    </button>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        );
+      })}
+    </Module>
   );
 };

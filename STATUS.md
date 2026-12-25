@@ -7,6 +7,53 @@ the change it describes.
 `ROADMAP.md` says what we intend to build and why. This file says where each of
 those things actually stands.
 
+## Hardening, speed and cleanup - 2026-12-25
+
+The client, the store and every module were rewritten around the same features.
+Checked with the unit tests, the contract tests on the mock and the real daemons,
+and a click-through in Chromium with the app served by the real uhttpd.
+
+Fixed:
+
+- **The app was a blank page when the router served it.** The build asked for
+  `/assets/`, but it lives under `/ezwrt/`. Paths are now relative.
+- A dropped connection could show adblock as "off" or the device list as empty.
+- When applying a change cut the connection, no countdown appeared, so the change
+  could not be confirmed and was always lost. The app now asks once it is back.
+- A read that began before a change, or before switching routers, could overwrite
+  the newer state on screen.
+- QR codes garbled accented letters and gave open networks a password.
+- The app only used `/ubus` of its own page by host name, ignoring the port.
+
+Security:
+
+- A browser forgets the password when the tab closes, unless the user ticks
+  "Remember". The phone apps remember it by default. There is a "Sign out".
+- A refused password is not tried again on every poll.
+- The page's security policy allows no inline scripts or styles. It is only added
+  to builds, because the dev server needs inline scripts.
+- Router addresses that a browser would read as some other address are refused.
+
+Speed:
+
+- One request per poll instead of one per item: uhttpd takes several calls in
+  one request. First load: 3 requests instead of 10.
+- The QR library loads only when a code is shown.
+
+New: port forwards can be switched off, removed and set to UDP; the chart shows
+Mbit/s; there is a favicon; messages stay in view while scrolling.
+
+Decided:
+
+- QR codes sit behind a button, because they show the WiFi password to anyone
+  who sees the screen.
+- A module for something that is not installed or not readable is not shown.
+- No automatic confirmation for a pause. If nobody confirms, it ends after 90
+  seconds. That may surprise parents, so it is still an open question.
+
+Not checked: real phones, a real router, and the space around the status bar in
+the phone apps (`viewport-fit=cover`), which CI does not look at.
+
 ## Security audit - 2026-12-24
 
 Fixed, each checked against the real daemons where they are involved:
@@ -105,11 +152,6 @@ Ideas from other projects, credited in `CREDITS.md`:
 - Took the routine npm bumps from PR #79 without its Capacitor 8 to 9 upgrade. Dependabot now groups `@capacitor/*` separately.
 - Capacitor 9 followed separately; see below.
 
-## Status dashboard subscriptions
-
-- StatusModule listens to uptime, traffic history and the reboot action, rather than the whole store.
-- A mounted React Profiler fixture went from 20 to 0 dashboard commits for 20 unrelated state updates. It still checks uptime, chart points and the current reboot handler. No router or device timing was measured.
-
 ## PR #56 review follow-up - 2026-11-09
 
 - Added a mounted React Profiler test with the real Zustand store, rather than
@@ -187,7 +229,7 @@ run `scripts/verify-on-router.sh`. See "Verifying on real hardware" in
 | Guest network found by name, not by assuming a `guest` section | MOCK, UI | Real configs use `default_radio0`, `wifinet1`, … |
 | Wireless sections labelled by their radio | UI | |
 | Snapshot restore staged and applied as one rollback-protected change | MOCK | |
-| Polling pauses while the tab is hidden, 15s interval, refreshes on return | UI | Salvaged from `copilot/refactor-openwrt-installation`; each poll is ~7 authenticated calls |
+| Polling pauses while the tab is hidden, 15s interval, refreshes on return | UI | Salvaged from `copilot/refactor-openwrt-installation`; each poll is one request |
 
 ### Performance
 
@@ -231,6 +273,7 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | ACL: `network` is write-only — WireGuard keys unreadable without LuCI | RPCD | The app writes that config (VPN toggle) but never reads it. LuCI's own ACL lets a root session read it |
 | No default password; polling gated on credentials | MOCK, UI | Browser-verified: zero ubus requests before a password is entered. IP and `root` stay prefilled — neither is a secret |
 | Snapshot stores SSIDs only; legacy snapshots scrubbed on load | MOCK, UI | `crypto.subtle` does not exist on an `http://` origin, so encrypting was never an option; the fix is not storing keys. Safe Apply covers the "broke my key" case |
+| Router address validated | MOCK | Fuzzed: whatever passes leads to exactly the host that was typed |
 | Connection inputs trimmed on save | MOCK | A trailing space from a phone keyboard was a miserable login loop |
 
 ### Test infrastructure
@@ -369,10 +412,9 @@ Two caveats that belong in the UI rather than hidden, if we build this:
 - **Rollback covers UCI config only.** The `network.interface up`/`down` after a
   VPN change is runtime state; a network reload is what realigns it.
 - **The pre-`uci.apply` fallback has no rollback at all.** The UI says so.
-- **The router password is stored in plaintext in `localStorage`**, because the
-  polling loop needs it. Documented in the README. The remaining fix is
-  session-only storage with a re-prompt (Ideas); WiFi keys no longer share this
-  exposure — snapshots stopped storing them in 26.8.12.
+- **A remembered router password is stored in plaintext in `localStorage`.**
+  That is the default in the phone apps and a choice in browsers. Without it the
+  password lives in `sessionStorage` until the tab closes.
 - **`ubus_cors='1'` lets any website in a LAN browser POST to `/ubus`.** The
   session token never leaves the app (it is not a cookie), so classic CSRF does
   not apply — but a drive-by page can hammer `session.login` with guessed
@@ -391,14 +433,9 @@ Roughly in the order I would do them.
 
 1. **Run `verify-on-router.sh` against real hardware** and fix whatever it finds.
    Everything else is guesswork until this happens.
-2. **No way to delete a port forward or a block rule from the UI.** You can add a
-   port forward and pause a device, but rules can only be removed over SSH.
-   Needs `uci.delete` wiring (the ACL and mock already support it).
-3. **The traffic chart plots cumulative counters, not a rate**, so it only ever
-   climbs. Should be a delta between polls. When it becomes a real graph, put
-   **CPU load next to it** — a saturated router adds ~150 ms of queueing delay
-   to traffic it only forwards, and users read that as an ISP fault.
-4. **No favicon**, so every page load logs a 404.
+2. **Decide whether a pause should need confirming**, see the hardening pass above.
+3. **CPU load next to the traffic chart.** A saturated router adds ~150 ms of
+   queueing delay to traffic it only forwards, and users read that as an ISP fault.
 
 ---
 
@@ -431,10 +468,6 @@ longer resolves, it has to be rebuilt from the description below.
   format does not. Its bundled ACL is the pre-Safe-Apply version and must not be
   reused: without the `ubus.uci` method grants, apply/confirm/rollback are
   denied. Also `Package: luci-app-ezwrt` is misleading — this is not a LuCI app.
-- **Validate the router endpoint shape** (`host[:port]`) on save. Trimming and
-  the no-default-password half landed in 26.8.12; shape validation is still
-  open.
-
 ### Other
 
 - **Refuse mutual subnet advertisement** if VPN routing is ever managed here:
@@ -445,7 +478,6 @@ longer resolves, it has to be rebuilt from the description below.
 - **Boot-time rollback guard**: an init script that checks for an unconfirmed
   apply on boot and restores. The only fix for the reboot hole. Deliberately
   deferred until hardware tells us where rpcd keeps its snapshot.
-- Stop persisting the password: session-only, with a re-prompt on expiry.
 - Per-device traffic, not just WAN totals.
 - Create a guest network rather than only toggling one.
 - WireGuard peer configuration (`ROADMAP.md` item 4 mentions it; only the

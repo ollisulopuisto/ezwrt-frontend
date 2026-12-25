@@ -1,77 +1,120 @@
-import React, { useEffect, useState } from 'react';
-import { useStore } from '../store/useStore';
+import { useState, type FC, type SubmitEvent } from 'react';
+import { useLocked, useStore } from '../store/useStore';
+import { Module } from './Module';
 
-export const SetupModule: React.FC = () => {
-  // Performance optimization: Subscribe using granular selectors.
-  // Calling useStore() with no arguments subscribes SetupModule to every store update
-  // (such as trafficHistory, uptime, and devices on each 15s poll).
-  // Granular selectors prevent SetupModule from re-rendering during periodic polls
-  // when router connection settings, backup state, and apply state have not changed.
+const ConnectionForm: FC<{ onDone: () => void }> = ({ onDone }) => {
+  const connect = useStore((s) => s.connect);
+  const busy = useStore((s) => s.busy);
+  const [draft, setDraft] = useState(() => {
+    const { routerIp, routerUser, routerPass, rememberPassword } = useStore.getState();
+    return { routerIp, routerUser, routerPass, rememberPassword };
+  });
+
+  const submit = (e: SubmitEvent) => {
+    e.preventDefault();
+    connect(draft);
+    onDone();
+  };
+
+  return (
+    <form className="setup-form" onSubmit={submit}>
+      <label>
+        Router address
+        <input
+          value={draft.routerIp}
+          onChange={(e) => setDraft({ ...draft, routerIp: e.target.value })}
+          placeholder="192.168.1.1 or https://192.168.1.1"
+          inputMode="url"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          required
+        />
+      </label>
+      <label>
+        Username
+        <input
+          value={draft.routerUser}
+          onChange={(e) => setDraft({ ...draft, routerUser: e.target.value })}
+          autoComplete="username"
+          autoCapitalize="none"
+          autoCorrect="off"
+          spellCheck={false}
+          required
+        />
+      </label>
+      <label>
+        Router password
+        <input
+          type="password"
+          value={draft.routerPass}
+          onChange={(e) => setDraft({ ...draft, routerPass: e.target.value })}
+          autoComplete="current-password"
+          required
+        />
+      </label>
+      <label className="check-option">
+        <input
+          type="checkbox"
+          checked={draft.rememberPassword}
+          onChange={(e) => setDraft({ ...draft, rememberPassword: e.target.checked })}
+        />
+        Remember the password on this device
+      </label>
+      {import.meta.env.DEV && (
+        <button
+          type="button"
+          className="btn-small"
+          onClick={() => setDraft({ ...draft, routerIp: '127.0.0.1:3001', routerUser: 'root', routerPass: 'admin' })}
+        >
+          Use Local Mock
+        </button>
+      )}
+      <button type="submit" className="btn-primary" disabled={busy}>Update & Connect</button>
+    </form>
+  );
+};
+
+const Connected: FC<{ onChange: () => void }> = ({ onChange }) => {
   const routerIp = useStore((s) => s.routerIp);
   const routerUser = useStore((s) => s.routerUser);
-  const routerPass = useStore((s) => s.routerPass);
-  const setRouterIp = useStore((s) => s.setRouterIp);
-  const fetchData = useStore((s) => s.fetchData);
+  const signOut = useStore((s) => s.signOut);
   const saveSettingsBackup = useStore((s) => s.saveSettingsBackup);
   const restoreSettingsBackup = useStore((s) => s.restoreSettingsBackup);
   const settingsBackupAt = useStore((s) => s.settingsBackupAt);
-  const settingsMessage = useStore((s) => s.settingsMessage);
-  const clearSettingsMessage = useStore((s) => s.clearSettingsMessage);
-  const pendingApply = useStore((s) => s.pendingApply);
+  const locked = useLocked();
 
-  const [ip, setIp] = useState(routerIp);
-  const [user, setUser] = useState(routerUser);
-  const [pass, setPass] = useState(routerPass);
-
-  useEffect(() => {
-    if (!settingsMessage) return;
-    const timer = setTimeout(() => clearSettingsMessage(), 2500);
-    return () => clearTimeout(timer);
-  }, [settingsMessage, clearSettingsMessage]);
+  const restore = () => {
+    if (window.confirm('Restore the saved settings snapshot to the router? WiFi passwords are not part of it and stay as they are.')) {
+      restoreSettingsBackup();
+    }
+  };
 
   return (
-    <div className="module setup">
-      <h2>Router Connection</h2>
-      <p>Configure the connection to your OpenWrt router.</p>
-      <div className="setup-form">
-        <input 
-          value={ip} 
-          onChange={(e) => setIp(e.target.value)} 
-          placeholder="Router IP (e.g. 192.168.1.1 or https://192.168.1.1)" 
-        />
-        <input 
-          value={user} 
-          onChange={(e) => setUser(e.target.value)} 
-          placeholder="Username (e.g. root)" 
-        />
-        <input 
-          type="password"
-          value={pass} 
-          onChange={(e) => setPass(e.target.value)} 
-          placeholder="Router password (required, never prefilled)" 
-        />
-        <div className="setup-hint">
-          <small>Current: {routerIp}</small>
-          <button className="btn-small" onClick={() => { setIp('127.0.0.1:3001'); setUser('root'); setPass('admin'); }}>Use Local Mock</button>
-        </div>
-        <button onClick={() => { setRouterIp(ip, user, pass); fetchData(); }} className="btn-primary">
-          Update & Connect
-        </button>
-        <div className="setup-backup-actions">
-          <button onClick={saveSettingsBackup} className="btn-small">Save Settings Snapshot</button>
-          <button onClick={restoreSettingsBackup} className="btn-small" disabled={!!pendingApply}>Restore Saved Snapshot</button>
-        </div>
+    <>
+      <p>Signed in to <strong>{routerIp}</strong> as {routerUser}.</p>
+      <div className="actions">
+        <button className="btn-small" onClick={onChange}>Change</button>
+        <button className="btn-small" onClick={signOut} disabled={locked}>Sign out</button>
+        <button className="btn-small" onClick={saveSettingsBackup}>Save Settings Snapshot</button>
         {settingsBackupAt && (
-          <div className="setup-hint">
-            <small>Saved: {new Date(settingsBackupAt).toLocaleString()}</small>
-          </div>
-        )}
-        {settingsMessage && (
-          <div className="setup-message">
-            <small>{settingsMessage}</small>
-          </div>
+          <button className="btn-small" onClick={restore} disabled={locked}>Restore Saved Snapshot</button>
         )}
       </div>
-    </div>
+      {settingsBackupAt && <p className="hint">Snapshot saved: {new Date(settingsBackupAt).toLocaleString()}</p>}
+    </>
+  );
+};
+
+export const SetupModule: FC = () => {
+  const connected = useStore((s) => !!s.wifiConfig);
+  const [changing, setChanging] = useState(false);
+
+  return (
+    <Module title="Router Connection" className="setup">
+      {connected && !changing
+        ? <Connected onChange={() => setChanging(true)} />
+        : <ConnectionForm onDone={() => setChanging(false)} />}
+    </Module>
   );
 };

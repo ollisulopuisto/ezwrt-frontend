@@ -1,4 +1,5 @@
 import type { UciSection, UciValues } from '../services/UbusClient';
+import { isValidMacAddress, isValidPersonName, isValidTimeString } from './validation';
 
 /** As fw4 spells them. */
 export const DAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
@@ -26,9 +27,13 @@ export interface Person {
 
 export const PERSON_NAME_PREFIX = 'Person ';
 
-const isOn = (rule?: UciSection) => !!rule && rule.enabled !== '0';
+/** The part of a section name that stands for a device. */
+export const macKey = (mac: string) => mac.replace(/[:-]/g, '').toLowerCase();
 
-/** Reads the bedtime of a device (MAC without colons) or person (`person_<id>`). */
+/** UCI switches a section off with `enabled '0'`; without the option it is on. */
+export const isOn = (rule?: UciSection) => !!rule && rule.enabled !== '0';
+
+/** Reads the bedtime of a device (its `macKey`) or person (`person_<id>`). */
 export const readBedtime = (rules: UciValues | null, key: string): Bedtime | null => {
   const rule = rules?.[`bedtime_${key}`];
   if (!rule || !isOn(rule)) return null;
@@ -58,3 +63,22 @@ export const readPeople = (rules: UciValues | null): Person[] =>
 /** "Mon Tue" or nothing when it is every day. */
 export const describeBedtime = ({ start, stop, days }: Bedtime) =>
   `${start}-${stop}${days.length < DAYS.length ? ` ${days.join(' ')}` : ''}`;
+
+/** A sentence for the user, or null when it is fine. */
+export const bedtimeProblem = (bedtime: Bedtime | null): string | null => {
+  if (!bedtime) return null;
+  const { start, stop, days } = bedtime;
+  if (!isValidTimeString(start) || !isValidTimeString(stop) || start === stop) {
+    return 'A bedtime needs two different times.';
+  }
+  return DAYS.some((day) => days.includes(day)) ? null : 'Pick at least one day for the bedtime.';
+};
+
+export const personProblem = ({ name, macs, bedtime }: Person): string | null => {
+  if (!isValidPersonName(name)) {
+    return 'Give the person a name of up to 32 letters, numbers, spaces, dots or dashes.';
+  }
+  // A rule without a MAC address would block everyone.
+  if (!macs.length || !macs.every(isValidMacAddress)) return 'Pick at least one device for this person.';
+  return bedtimeProblem(bedtime);
+};

@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it } from 'vitest';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
+import { UbusClient } from './UbusClient';
 
 /**
  * Regression test for credential forwarding via HTTP redirects.
@@ -9,7 +10,7 @@ import type { AddressInfo } from 'node:net';
  * session token (every other call) in the request body. Fetch follows
  * redirects by default, and a 307/308 redirect replays method and body at the
  * Location origin — so an endpoint that answers with a redirect could harvest
- * those credentials. UbusClient.rpc must therefore refuse to follow redirects.
+ * those credentials. UbusSession must therefore refuse to follow redirects.
  */
 
 const listen = (server: http.Server) =>
@@ -58,13 +59,11 @@ describe('UbusClient redirect handling', () => {
     const redirectorPort = await listen(redirector);
     servers.push(redirector);
 
-    vi.resetModules();
-    const { ubusClient } = await import('./UbusClient');
-    ubusClient.setBaseUrl(`http://127.0.0.1:${redirectorPort}/ubus`);
-    ubusClient.setCredentials('root', 'not-a-real-password');
+    const client = new UbusClient();
+    client.connect(`http://127.0.0.1:${redirectorPort}/ubus`, 'root', 'not-a-real-password');
 
     // The call fails closed instead of reaching the redirect target.
-    await expect(ubusClient.call('system', 'info')).rejects.toBeTruthy();
+    await expect(client.getSystemStatus()).rejects.toMatchObject({ name: 'UnreachableError' });
 
     // No credential-bearing request body may arrive anywhere but the endpoint.
     expect(collected).toEqual([]);
