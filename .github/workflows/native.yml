@@ -112,27 +112,15 @@ jobs:
           --ks "$RUNNER_TEMP/test.jks" --ks-pass pass:throwaway \
           --out "$RUNNER_TEMP/app.apk" app/build/outputs/apk/release/app-release-unsigned.apk
         "$ANDROID_HOME/platform-tools/adb" install "$RUNNER_TEMP/app.apk"
-    # The Android 14 image has a browser from 2023, which fetches fonts from
-    # Google Play Services when an app starts. If those restart meanwhile, as
-    # they do when they update themselves, Android kills the app. Browsers on
-    # phones update themselves, and newer ones do not have this feature.
-    - name: Keep the old browser from using Google Play Services
+    # The browser component in every Android app fetches fonts from Google Play
+    # Services at startup. The one in this image, version 113 from 2023, then
+    # keeps hold of them, so Android closes the app if they restart, as they do
+    # to update themselves. Version 145 lets go, so Android 17 runs as it is.
+    - name: Stop the old browser from fetching fonts
+      if: matrix.api == '34'
       run: |
-        adb() { "$ANDROID_HOME/platform-tools/adb" "$@"; }
-        # Temporary: shows whether the browser is what asks for the fonts.
-        try() {
-          adb shell am force-stop com.ezwrt.app; adb logcat -c; sleep 1
-          adb shell am start -W -n com.ezwrt.app/.MainActivity >/dev/null; sleep 8
-          echo "=== $1: app $(adb shell pidof com.ezwrt.app)"
-          adb logcat -d -b main,system,events | grep -iE 'FontLog|FontsProvider|cr_AndroidFontLookup|cr_CommandLine' | cut -c1-250 || true
-          adb shell dumpsys activity providers | grep -A40 'fonts.provider.FontsProvider' | grep -E 'FontsProvider|ezwrt' | head || true
-          adb shell am force-stop com.ezwrt.app
-        }
-        adb shell dumpsys webviewupdate | grep 'Current WebView'
-        adb shell getprop ro.build.type
-        try before; try before-again
-        adb shell "echo '_ --disable-features=AndroidDownloadableFontsMatching' >/data/local/tmp/webview-command-line"
-        try after; try after-again
+        "$ANDROID_HOME/platform-tools/adb" shell \
+          "echo '_ --disable-features=AndroidDownloadableFontsMatching' >/data/local/tmp/webview-command-line"
     - name: Log in from the app
       run: |
         node mock-server/index.cjs &

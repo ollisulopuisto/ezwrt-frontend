@@ -25,7 +25,10 @@ Fixed:
 - QR codes garbled accented letters and gave open networks a password.
 - **Android closed the app when Google Play Services restarted.** AppCompat loads
   an emoji font from them at startup, which the web page never uses. That loader
-  is gone. CI caught this, and now restarts Play Services in the login test.
+  is gone. Android's own browser component does the same: version 113 can still
+  take the app down, version 145 does not. Phones normally update it by
+  themselves, and the app cannot change it. CI restarts Play Services in the
+  login test, with the old browser's fonts turned off on Android 14.
 - The app only used `/ubus` of its own page by host name, ignoring the port.
 
 Security:
@@ -285,7 +288,7 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | --- | --- | --- |
 | Mock server models UCI semantics, real ubus error codes, staged vs committed, apply snapshot + timer, `delete`, `changes` | — | It previously returned fake success for everything, which is what hid every bug above |
 | Unit, component and contract tests | RPCD | The contract tests run against the mock and the real daemons, and wait out real rollback timers |
-| Emulator jobs keep their own Gradle cache | Open | They shared one without the test libraries, so every run downloaded those until Maven Central refused. Confirmed once a second run downloads none |
+| Emulator jobs keep their own Gradle cache | Works | They shared one without the test libraries, so every run downloaded those until Maven Central refused. Later runs restored the new one |
 | `scripts/verify-on-router.sh` | RPCD | 23/23 against the real daemons and the mock |
 
 ---
