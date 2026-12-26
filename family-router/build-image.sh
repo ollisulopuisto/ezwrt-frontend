@@ -33,18 +33,19 @@ printf '%s\n' "$VERSION" >"$work/files/usr/share/family-router/version"
 printf '%s\n' "${UPDATE_URL%/}" >"$work/files/usr/share/family-router/update.url"
 
 builder="openwrt/imagebuilder:$(echo "$target" | tr / -)-v$OPENWRT"
-# As root, because the keys and the card are readable by their owner only.
-build() { docker run --rm --user root --network host $DOCKER_OPTIONS -v "$work:/work" -v "$keys:/keys" -e PACKAGES="$PACKAGES" "$builder" sh -ec "$1"; }
+# As root, because the keys and the card are readable by their owner only. What it
+# makes is handed back to whoever started this.
+build() { docker run --rm --user root --network host --platform linux/amd64 -e OWNER="$(id -u):$(id -g)" $DOCKER_OPTIONS -v "$work:/work" -v "$keys:/keys" -e PACKAGES="$PACKAGES" "$builder" sh -ec "trap 'chown -R \$OWNER /work /keys' EXIT; $1"; }
 build '
   sign=staging_dir/host/bin/usign
   [ -s /keys/update.key ] || $sign -G -c "Family router updates" -s /keys/update.key -p /keys/update.pub
-  cp /keys/update.pub /work/files/usr/share/family-router/
-  chown -R 0:0 /work/files; chmod -R u=rwX,go=rX /work/files
-  [ ! -e /work/files/etc/family/card ] || chmod 600 /work/files/etc/family/card
+  # In the router, everything belongs to root.
+  cp -R /work/files /files; cp /keys/update.pub /files/usr/share/family-router/
+  chown -R 0:0 /files; chmod -R u=rwX,go=rX /files
+  [ ! -e /files/etc/family/card ] || chmod 600 /files/etc/family/card
   # Only the kinds that a router uses.
   sed -i -E "s/^CONFIG_(TARGET_ROOTFS_(EXT4FS|TARGZ)|GRUB_EFI_IMAGES)=y/# &/" .config
-  make image PROFILE="'"$profile"'" PACKAGES="$PACKAGES" FILES=/work/files BIN_DIR=/work/out '"$MAKE_OPTIONS"' >/work/log 2>&1 || { tail -30 /work/log; exit 1; }
-  chmod -R a+rX /work/out
+  make image PROFILE="'"$profile"'" PACKAGES="$PACKAGES" FILES=/files BIN_DIR=/work/out '"$MAKE_OPTIONS"' >/work/log 2>&1 || { tail -30 /work/log; exit 1; }
 '
 if [ -n "$card" ]; then
   cp "$work"/out/*.bin "$work"/out/*.img* "$out/" 2>/dev/null || true
@@ -54,7 +55,7 @@ fi
 VERSION=$VERSION BOARD=$BOARD RELEASED=$RELEASED PROFILE=$profile node "$here/release-note.mjs" "$work/out" "$out"
 for note in "$out"/*.json; do
   cp "$note" "$work/note"
-  build '$PWD/staging_dir/host/bin/usign -S -m /work/note -s /keys/update.key -x /work/sig; chmod a+r /work/sig'
+  build '$PWD/staging_dir/host/bin/usign -S -m /work/note -s /keys/update.key -x /work/sig'
   cp "$work/sig" "$note.sig"
 done
 echo "Made update $VERSION in $out"
