@@ -1,4 +1,5 @@
-import { defineConfig, type Plugin } from 'vite'
+import { type Plugin } from 'vite'
+import { configDefaults, defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 
 /**
@@ -31,4 +32,6 @@ export default defineConfig({
   // The router serves the app from /ezwrt/, the native apps from /.
   base: './',
   plugins: [react(), contentSecurityPolicy],
+  // The family router has its own tests, which need Docker.
+  test: { exclude: [...configDefaults.exclude, 'family-router/**'] },
 })

@@ -1,0 +1,6 @@
+#!/bin/sh
+# Lets the web page call family-router. The ACL decides who may call what.
+case "$1" in
+  list) echo '{"info":{},"setup":{"code":"","home":"","home_key":"","adult":"","adult_key":"","password":""},"state":{},"pause":{"minutes":0},"bedtime":{"on":true,"start":"","stop":""},"guest":{"on":true},"always_on":{"macs":[]}}' ;;
+  call) exec /usr/libexec/family-router call "$2" ;;
+esac

@@ -1,0 +1,3 @@
+#!/bin/sh
+# Succeeds when another router hands out addresses on the cable.
+[ -e /tmp/other-router ]

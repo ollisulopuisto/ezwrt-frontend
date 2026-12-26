@@ -28,6 +28,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends libjson-c5 libc
 COPY --from=build /usr/lib/libubox.so /usr/lib/libubus.so /usr/lib/libuci.so /usr/lib/libblobmsg_json.so /usr/lib/libjson_script.so /usr/lib/uhttpd_ubus.so /usr/lib/
 COPY --from=build /usr/sbin/ubusd /usr/sbin/rpcd /usr/sbin/fake-services /usr/sbin/
 COPY --from=build /usr/bin/uhttpd /usr/bin/ubus /usr/bin/uci /usr/bin/
+# For plugins written in shell, such as the family router's.
+COPY --from=build /usr/bin/jshn /usr/bin/
+COPY --from=build /usr/share/libubox/jshn.sh /usr/share/libubox/
 COPY --from=build /src/rpcd/unauthenticated.json /usr/share/rpcd/acl.d/
 COPY test/router/config/ /etc/config/
 # The ACL under test is the one the installer writes, not a copy of it.

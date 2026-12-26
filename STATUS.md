@@ -25,7 +25,10 @@ Fixed:
 - QR codes garbled accented letters and gave open networks a password.
 - **Android closed the app when Google Play Services restarted.** AppCompat loads
   an emoji font from them at startup, which the web page never uses. That loader
-  is gone. CI caught this, and now restarts Play Services in the login test.
+  is gone. Android's own browser component does the same: version 113 can still
+  take the app down, version 145 does not. Phones normally update it by
+  themselves, and the app cannot change it. CI restarts Play Services in the
+  login test, with the old browser's fonts turned off on Android 14.
 - The app only used `/ubus` of its own page by host name, ignoring the port.
 
 Security:
@@ -285,6 +288,7 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | --- | --- | --- |
 | Mock server models UCI semantics, real ubus error codes, staged vs committed, apply snapshot + timer, `delete`, `changes` | — | It previously returned fake success for everything, which is what hid every bug above |
 | Unit, component and contract tests | RPCD | The contract tests run against the mock and the real daemons, and wait out real rollback timers |
+| Emulator jobs keep their own Gradle cache | Works | They shared one without the test libraries, so every run downloaded those until Maven Central refused. Later runs restored the new one |
 | `scripts/verify-on-router.sh` | RPCD | 23/23 against the real daemons and the mock |
 
 ---
@@ -445,8 +449,10 @@ Roughly in the order I would do them.
 ## Ideas (not decided)
 
 - **A router for families, built on EZ-WRT.** The plan and a clickable prototype
-  are in [family-router/](family-router/README.md). The prototype is not part of
-  the app, and nothing in the plan has been tried on a router.
+  are in [family-router/](family-router/README.md). A first
+  version of the router's software is there too: three Wi-Fi networks, setup with
+  a card and the button, pause, bedtime and guests. It passes tests on the real
+  `rpcd` and `uhttpd`, and has never run on a router. None of it is part of the app.
 
 ### Salvaged from `copilot/refactor-openwrt-installation`
 

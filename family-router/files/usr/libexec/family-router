@@ -1,0 +1,326 @@
+#!/bin/sh
+# The router side of the family router: first setup, bedtime, pause and guest
+# Wi-Fi. Called by the first boot, the button and rpcd (see ../README.md).
+#
+# Networks: "lan" is Home (kids, TVs, cables), "adult" the grown-ups' Wi-Fi,
+# "guest" visitors, "setup" exists only for the first pairing.
+
+CARD=${CARD:-/etc/family/card}   # Made by make-card.mjs, part of the firmware.
+RUN=${RUN:-/tmp/family}
+WINDOW=${WINDOW:-600}             # Seconds that the button opens setup for.
+TRIES=5
+PAUSE=30                         # Minutes that the button pauses Home for.
+NET=192.168.7                    # .70 setup, .71 Home, .72 grown-ups, .73 guest
+LIB=${LIB:-/usr/share/libubox/jshn.sh}
+
+. "$LIB"
+umask 077
+mkdir -p "$RUN"
+
+# Not the clock: that jumps when the router first reaches the internet.
+now() { cut -d. -f1 /proc/uptime; }
+get() { uci -q get "$1"; }
+is_paired() { [ "$(get family.main.paired)" = 1 ]; }
+later() { # later <seconds> <command...>: holds on to neither rpcd's pipe nor the lock.
+  ( sleep "$1"; shift; exec "$@" ) >/dev/null 2>&1 </dev/null 9>&- &
+}
+apply() { reload_config >/dev/null 2>&1 </dev/null 9>&-; }
+
+section() { # section <config.name> <type> [option=value...]
+  local at="$1" option; uci set "$at=$2"; shift 2
+  for option; do uci set "$at.$option"; done
+}
+rule() { # rule <name> [option=value...]
+  local name="$1"; shift; section "firewall.$name" rule "name=$name" "$@"
+}
+radios() { uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-device$/\1/p"; }
+each_wifi() { # each_wifi <network> [option=value...]
+  local radio option network="$1"; shift
+  for radio in $(radios); do
+    for option; do uci set "wireless.family_${network}_$radio.$option"; done
+  done
+}
+
+# ---------------------------------------------------------------- first boot
+
+network() { # network <name> <last octet of its range>
+  section "network.br_$1" device "name=br-$1" type=bridge
+  section "network.$1" interface "device=br-$1" proto=static "ipaddr=$NET$2.1" netmask=255.255.255.0
+  section "dhcp.$1" dhcp "interface=$1" start=20 limit=200 leasetime=12h
+}
+zone() { # zone <network> <input>
+  section "firewall.$1" zone "name=$1" "network=$1" "input=$2" output=ACCEPT forward=REJECT
+}
+allow_basics() { # Addresses and names, without the rest of the router.
+  rule "$1_dns" "src=$1" "proto=tcp udp" dest_port=53 target=ACCEPT
+  rule "$1_dhcp" "src=$1" proto=udp "dest_port=67 547" target=ACCEPT
+  rule "$1_icmp" "src=$1" proto=icmp target=ACCEPT
+}
+
+init() {
+  local radio name i zone=
+  [ -r "$CARD" ] || { echo "No card in this firmware" >&2; return 1; }
+  # Some radios appear late. A failure here runs all of this again next boot.
+  [ -n "$(radios)" ] || { echo "No Wi-Fi yet" >&2; return 1; }
+  . "$CARD"
+
+  uci -q get family.main >/dev/null || { touch /etc/config/family; section family.main family paired=0; }
+
+  uci set "network.lan.ipaddr=${NET}1.1"
+  network setup 0; network adult 2; network guest 3
+  for name in adult guest; do
+    uci set "network.$name.ip6assign=64"
+    uci set "dhcp.$name.ra=server"; uci set "dhcp.$name.dhcpv6=server"
+  done
+  # Until it is set up, every address leads to the setup page.
+  uci set "dhcp.@dnsmasq[0].address=/#/${NET}0.1"
+
+  for i in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do uci delete "wireless.$i"; done
+  for radio in $(radios); do
+    uci set "wireless.$radio.disabled=0"; uci set "wireless.$radio.country=$COUNTRY"
+    for name in setup home adult guest; do
+      section "wireless.family_${name}_$radio" wifi-iface "device=$radio" mode=ap \
+        "network=$([ $name = home ] && echo lan || echo $name)" disabled=1
+    done
+  done
+  each_wifi setup "ssid=$SETUP_NAME" "key=$SETUP_PASSWORD" encryption=sae-mixed
+  each_wifi guest isolate=1
+
+  for i in 0 1 2 3 4; do [ "$(get "firewall.@zone[$i].name")" = lan ] && zone="firewall.@zone[$i]"; done
+  [ -n "$zone" ] || { echo "No lan zone" >&2; return 1; }
+  uci set "$zone.input=REJECT"
+  zone adult ACCEPT; zone guest REJECT; zone setup REJECT
+  allow_basics lan; allow_basics guest; allow_basics setup
+  section firewall.adult_wan forwarding src=adult dest=wan
+  section firewall.guest_wan forwarding src=guest dest=wan
+  # So that parents can print and cast. Not the other way round.
+  section firewall.adult_lan forwarding src=adult dest=lan
+  rule setup_page src=setup proto=tcp dest_port=80 target=ACCEPT
+  rule setup_cable src=lan proto=tcp dest_port=80 target=ACCEPT enabled=0
+
+  # Only the web page and its one limited login. Nobody can log in as root.
+  while uci -q delete "rpcd.@login[0]"; do :; done
+  uci set "uhttpd.main.home=/www/family"; uci set "uhttpd.main.error_page=/index.html"
+  uci set "uhttpd.main.ubus_prefix=/ubus"; uci set "uhttpd.main.ubus_cors=0"
+  uci -q delete uhttpd.main.listen_https; uci set "uhttpd.main.redirect_https=0"
+  uci -q set "dropbear.@dropbear[0].enable=0"
+  uci -q set "system.@system[0].ttylogin=1"; uci set "system.@system[0].hostname=router"
+  [ -z "$TIMEZONE" ] || { uci set "system.@system[0].timezone=$TIMEZONE"; uci set "system.@system[0].zonename=$ZONENAME"; }
+  passwd -l root >/dev/null 2>&1
+  uci commit
+}
+
+# --------------------------------------------------------------- setup window
+
+# One computer straight on the cable, and no other router. Otherwise a cable to
+# the old box would show the setup page to everyone on that network.
+cable_ok() {
+  [ "$(bridge fdb show br br-lan 2>/dev/null | grep -v permanent | awk '{ print $1 }' | sort -u | wc -l)" = 1 ] &&
+    ! /sbin/udhcpc -n -q -t 2 -T 1 -i br-lan -s /bin/true >/dev/null 2>&1
+}
+window_left() {
+  local end left; end=$(cat "$RUN/window" 2>/dev/null) || { echo 0; return; }
+  left=$((end - $(now))); [ "$left" -gt 0 ] && echo "$left" || echo 0
+}
+window_open() {
+  local cable=0 end
+  is_paired && return 1
+  cable_ok && cable=1
+  end=$(($(now) + WINDOW))
+  echo "$end" >"$RUN/window"; echo 0 >"$RUN/tries"
+  each_wifi setup disabled=0
+  uci set "firewall.setup_cable.enabled=$cable"
+  uci commit; apply
+  later "$WINDOW" "$0" window_expire "$end"
+}
+window_close() {
+  rm -f "$RUN/window" "$RUN/tries"
+  each_wifi setup disabled=1
+  uci set firewall.setup_cable.enabled=0
+  uci commit
+}
+window_expire() { # Unless the button was pressed again meanwhile.
+  [ "$(cat "$RUN/window" 2>/dev/null)" = "$1" ] || return 0
+  window_close; apply
+}
+
+# --------------------------------------------------------------------- Home
+
+# fw4 accepts running connections before it looks at a REJECT rule. NOTRACK takes
+# the packets out of connection tracking, so that a running video stops too.
+block() { # block <name> <enabled> [option=value...]
+  local name="$1" enabled="$2" mac at; shift 2
+  rule "$name" src=lan dest=wan proto=all target=REJECT "enabled=$enabled" "$@"
+  rule "cut_$name" src=lan proto=all target=NOTRACK "enabled=$enabled" "$@"
+  for at in "$name" "cut_$name"; do
+    uci -q delete "firewall.$at.src_mac"
+    for mac in $(get family.main.always_on); do uci add_list "firewall.$at.src_mac=!$mac"; done
+  done
+}
+write_blocks() {
+  local start stop; start=$(get family.main.bedtime_start); stop=$(get family.main.bedtime_stop)
+  block home_pause "$([ "$(pause_left)" -gt 0 ] && echo 1 || echo 0)"
+  [ -z "$start" ] || block home_bedtime "$(get family.main.bedtime)" "start_time=$start" "stop_time=$stop"
+}
+pause_left() {
+  local end left; end=$(cat "$RUN/pause" 2>/dev/null) || { echo 0; return; }
+  left=$((end - $(now))); [ "$left" -gt 0 ] && echo "$left" || echo 0
+}
+pause() { # pause <minutes>, 0 ends it
+  local end
+  if [ "$1" -gt 0 ]; then
+    end=$(($(now) + $1 * 60)); echo "$end" >"$RUN/pause"
+    later $(($1 * 60)) "$0" pause_expire "$end"
+  else rm -f "$RUN/pause"; fi
+  write_blocks; uci commit; apply
+}
+pause_expire() { [ "$(cat "$RUN/pause" 2>/dev/null)" != "$1" ] || pause 0; }
+
+# ------------------------------------------------------------------- button
+
+button() {
+  if ! is_paired; then window_open
+  elif [ "$(pause_left)" -gt 0 ]; then pause 0
+  else pause "$PAUSE"; fi
+}
+boot() { # A window or pause does not outlive a restart.
+  is_paired && { rm -f "$RUN/pause"; write_blocks; uci commit; }
+  is_paired || [ -z "$(get family.main)" ] || window_close
+}
+
+# ------------------------------------------------------- calls from the page
+
+fail() { json_init; json_add_string error "$1"; json_dump; exit 0; }
+ok() { json_init; json_add_boolean ok 1; json_dump; }
+one_line() { [ "$(printf %s "$1" | tr -d '\000-\037\177')" = "$1" ]; }
+good_name() { local n; n=$(printf %s "$1" | wc -c); [ "$n" -ge 1 ] && [ "$n" -le 32 ] && one_line "$1"; }
+good_password() { # As WPA wants it: 8 to 63 printable ASCII characters.
+  [ "${#1}" -ge 8 ] && [ "${#1}" -le 63 ] && one_line "$1" && [ -z "$(printf %s "$1" | LC_ALL=C tr -d ' -~')" ]
+}
+good_time() { case "$1" in [01][0-9]:[0-5][0-9] | 2[0-3]:[0-5][0-9]) ;; *) return 1 ;; esac; }
+random() { # Without letters and digits that look alike.
+  LC_ALL=C tr -dc 'abcdefghjkmnpqrstuvwxyz23456789' </dev/urandom | head -c "$1"
+}
+
+call_info() {
+  json_init
+  json_add_boolean paired "$(is_paired && echo 1 || echo 0)"
+  is_paired || json_add_int window "$(window_left)"
+  json_dump
+}
+
+call_setup() {
+  local code home home_key adult adult_key password tries
+  is_paired && fail paired
+  [ "$(window_left)" -gt 0 ] || fail closed
+  json_get_vars code home home_key adult adult_key password
+  . "$CARD"
+  code=$(printf %s "$code" | tr 'a-z' 'A-Z' | tr -dc 'A-Z0-9')
+  if [ "$code" != "$(printf %s "$SETUP_CODE" | tr -dc 'A-Z0-9')" ]; then
+    tries=$(($(cat "$RUN/tries") + 1)); echo "$tries" >"$RUN/tries"
+    [ "$tries" -lt "$TRIES" ] && fail code
+    window_close; later 1 "$0" apply; fail tries
+  fi
+  good_name "$home" && good_name "$adult" || fail name
+  good_password "$home_key" && good_password "$adult_key" || fail wifi_password
+  [ "$home" != "$adult" ] && [ "$home_key" != "$adult_key" ] || fail same
+  good_password "$password" || fail password
+  # The one that opens the grown-ups' Wi-Fi must not also open this page.
+  [ "$password" != "$home_key" ] && [ "$password" != "$adult_key" ] || fail same
+
+  grep -q '^parent:' /etc/passwd || echo 'parent:x:7070:65534:parent:/var:/bin/false' >>/etc/passwd
+  grep -q '^parent:' /etc/shadow || echo 'parent:!:0:0:99999:7:::' >>/etc/shadow
+  printf '%s\n%s\n' "$password" "$password" | passwd parent >/dev/null 2>&1 || fail failed
+  section rpcd.parent login username=parent 'password=$p$parent'
+  uci -q delete rpcd.parent.read; uci -q delete rpcd.parent.write
+  uci add_list rpcd.parent.read=family; uci add_list rpcd.parent.write=family
+
+  each_wifi home "ssid=$home" "key=$home_key" encryption=psk2 disabled=0
+  each_wifi adult "ssid=$adult" "key=$adult_key" encryption=sae-mixed disabled=0
+  each_wifi guest "ssid=$(printf %s "$adult" | LC_ALL=C tr -cd ' -~' | cut -c1-26) Guest" "key=$(random 12)" encryption=psk2 disabled=1
+  uci -q delete "dhcp.@dnsmasq[0].address"
+  uci set family.main.paired=1
+  window_close # Also commits.
+  # After the answer is out: this ends the Wi-Fi that the page is using.
+  later 2 "$0" apply
+  ok
+}
+
+call_state() {
+  local radio mac ip host
+  radio=$(radios | head -n 1)
+  json_init
+  json_add_string home "$(get "wireless.family_home_$radio.ssid")"
+  json_add_string adult "$(get "wireless.family_adult_$radio.ssid")"
+  json_add_int pause "$(pause_left)"
+  json_add_object bedtime
+  json_add_boolean on "$([ "$(get family.main.bedtime)" = 1 ] && echo 1 || echo 0)"
+  json_add_string start "$(get family.main.bedtime_start)"
+  json_add_string stop "$(get family.main.bedtime_stop)"
+  json_close_object
+  json_add_object guest
+  json_add_boolean on "$([ "$(get "wireless.family_guest_$radio.disabled")" = 0 ] && echo 1 || echo 0)"
+  json_add_string name "$(get "wireless.family_guest_$radio.ssid")"
+  json_add_string password "$(get "wireless.family_guest_$radio.key")"
+  json_close_object
+  json_add_array always_on
+  for mac in $(get family.main.always_on); do json_add_string "" "$mac"; done
+  json_close_array
+  json_add_array devices
+  while read -r _ mac ip host _; do
+    case "$ip" in "${NET}1."*) ;; *) continue ;; esac
+    json_add_object ""
+    json_add_string mac "$mac"
+    json_add_string name "$([ "$host" = '*' ] || printf %s "$host")"
+    json_close_object
+  done <"${LEASES:-/tmp/dhcp.leases}" 2>/dev/null
+  json_close_array
+  json_dump
+}
+
+call_pause() {
+  local minutes; json_get_vars minutes
+  case "$minutes" in '' | *[!0-9]* | ????*) fail minutes ;; esac
+  pause "$minutes"; ok
+}
+
+call_bedtime() {
+  local on start stop; json_get_vars on start stop
+  good_time "$start" && good_time "$stop" && [ "$start" != "$stop" ] || fail time
+  uci set "family.main.bedtime=$([ "$on" = 1 ] && echo 1 || echo 0)"
+  uci set "family.main.bedtime_start=$start"; uci set "family.main.bedtime_stop=$stop"
+  write_blocks; uci commit; apply; ok
+}
+
+call_guest() {
+  local on; json_get_vars on
+  each_wifi guest "disabled=$([ "$on" = 1 ] && echo 0 || echo 1)"
+  uci commit; apply; ok
+}
+
+call_always_on() {
+  local macs mac keys key
+  json_select macs 2>/dev/null || fail mac
+  json_get_keys keys
+  for key in $keys; do
+    json_get_var mac "$key"
+    mac=$(printf %s "$mac" | tr 'A-F' 'a-f')
+    printf %s "$mac" | grep -Eqx '([0-9a-f]{2}:){5}[0-9a-f]{2}' && one_line "$mac" || fail mac
+    macs="$macs $mac"
+  done
+  uci -q delete family.main.always_on
+  for mac in $macs; do uci add_list "family.main.always_on=$mac"; done
+  write_blocks; uci commit; apply; ok
+}
+
+# One at a time: two guesses at once must count as two.
+case "$1" in
+  init | boot | button | window_expire | pause_expire) exec 9>"$RUN/lock"; flock 9; "$@" ;;
+  apply) apply ;;
+  call)
+    exec 9>"$RUN/lock"; flock 9
+    case "$2" in info | setup | state | pause | bedtime | guest | always_on) ;; *) exit 1 ;; esac
+    read -r input; json_load "${input:-{\}}" 2>/dev/null || fail input
+    "call_$2" ;;
+  *) echo "Usage: $0 init|boot|button" >&2; exit 1 ;;
+esac

@@ -64,3 +64,6 @@ jobs:
 
     - name: Test against real rpcd and uhttpd
       run: npm run test:router
+
+    - name: Test the family router's software on them
+      run: npm run test:family-router

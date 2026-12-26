@@ -1,0 +1,2 @@
+config dropbear 'main'
+	option enable '1'

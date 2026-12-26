@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Wi-Fi passwords and setup codes of real routers (family-router/make-card.mjs)
+/cards/

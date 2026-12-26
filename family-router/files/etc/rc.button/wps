@@ -1,0 +1,3 @@
+#!/bin/sh
+[ "$ACTION" = released ] && /usr/libexec/family-router button
+return 0

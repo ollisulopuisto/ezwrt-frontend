@@ -1,0 +1,4 @@
+/usr/libexec/family-router init || exit 1
+/etc/init.d/family enable
+/etc/init.d/dropbear disable 2>/dev/null
+exit 0
