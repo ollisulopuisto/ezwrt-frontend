@@ -1,0 +1,4 @@
+#!/bin/sh /etc/rc.common
+# Only in the test: a slow Wi-Fi driver.
+START=99
+start() { (sleep 5; modprobe mac80211_hwsim) >/dev/null 2>&1 & }

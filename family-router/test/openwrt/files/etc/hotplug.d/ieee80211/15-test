@@ -1,0 +1,4 @@
+# Only in the test: radios as in an ordinary router.
+[ "$(uci -q get wireless.radio0.band)" != 6g ] || { uci set wireless.radio0.band=2g; uci set wireless.radio0.channel=1; uci set wireless.radio0.htmode=HE20; }
+[ "$(uci -q get wireless.radio1.band)" != 6g ] || { uci set wireless.radio1.band=5g; uci set wireless.radio1.channel=36; uci set wireless.radio1.htmode=HE80; }
+uci commit wireless

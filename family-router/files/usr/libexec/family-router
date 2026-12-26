@@ -60,7 +60,7 @@ allow_basics() { # Addresses and names, without the rest of the router.
 }
 
 wifi_networks() { # Keeps the names and passwords of a router that is set up.
-  local i radio name
+  local i radio name twin
   for i in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
     case "$i" in family_*) ;; *) uci delete "wireless.$i" ;; esac
   done
@@ -68,8 +68,13 @@ wifi_networks() { # Keeps the names and passwords of a router that is set up.
     uci set "wireless.$radio.disabled=0"; uci set "wireless.$radio.country=$COUNTRY"
     for name in setup home adult guest; do
       [ -z "$(get "wireless.family_${name}_$radio")" ] || continue
+      twin=; for i in $(radios); do [ -z "$(get "wireless.family_${name}_$i.ssid")" ] || twin="wireless.family_${name}_$i"; done
       section "wireless.family_${name}_$radio" wifi-iface "device=$radio" mode=ap \
         "network=$([ $name = home ] && echo lan || echo $name)" disabled=1
+      # A radio that appears after the family's setup joins in.
+      [ -z "$twin" ] || for i in ssid key encryption disabled; do
+        uci set "wireless.family_${name}_$radio.$i=$(get "$twin.$i")"
+      done
     done
   done
   each_wifi setup "ssid=$SETUP_NAME" "key=$SETUP_PASSWORD" encryption=sae-mixed
@@ -79,6 +84,12 @@ parent_login() {
   section rpcd.parent login username=parent 'password=$p$parent'
   uci -q delete rpcd.parent.read; uci -q delete rpcd.parent.write
   uci add_list rpcd.parent.read=family; uci add_list rpcd.parent.write=family
+}
+radio_added() { # Some radios appear only when the router has already started.
+  [ -n "$(get family.main)" ] || return 0 # init is still to come.
+  . "$CARD"; wifi_networks
+  [ "$(window_left)" = 0 ] || is_paired || each_wifi setup disabled=0
+  uci commit wireless; apply
 }
 own_number() { echo $((0x$(printf %s "$SETUP_NAME" | sha256sum | cut -c1-6))); } # The same every time.
 nightly() { # At a time of its own, so that not all routers ask at once.
@@ -93,9 +104,18 @@ nightly() { # At a time of its own, so that not all routers ask at once.
 init() {
   local name i zone=
   [ -r "$CARD" ] || { echo "No card in this firmware" >&2; return 1; }
-  # Some radios appear late. A failure here runs all of this again next boot.
-  [ -n "$(radios)" ] || { echo "No Wi-Fi yet" >&2; return 1; }
   . "$CARD"
+
+  # First of all, whatever goes wrong later: nobody can log in as root, and the
+  # only thing to talk to is the web page and its one limited login.
+  passwd -l root >/dev/null 2>&1
+  uci -q set "dropbear.@dropbear[0].enable=0"
+  uci -q set "system.@system[0].ttylogin=1"
+  while uci -q delete "rpcd.@login[0]"; do :; done
+  is_paired && parent_login
+  uci set "uhttpd.main.home=/www/family"; uci set "uhttpd.main.error_page=/index.html"
+  uci set "uhttpd.main.ubus_prefix=/ubus"; uci set "uhttpd.main.ubus_cors=0"
+  uci -q delete uhttpd.main.listen_https; uci set "uhttpd.main.redirect_https=0"
 
   uci -q get family.main >/dev/null || { touch /etc/config/family; section family.main family paired=0; }
 
@@ -121,16 +141,8 @@ init() {
   rule setup_page src=setup proto=tcp dest_port=80 target=ACCEPT
   rule setup_cable src=lan proto=tcp dest_port=80 target=ACCEPT enabled=0
 
-  # Only the web page and its one limited login. Nobody can log in as root.
-  while uci -q delete "rpcd.@login[0]"; do :; done
-  is_paired && parent_login
-  uci set "uhttpd.main.home=/www/family"; uci set "uhttpd.main.error_page=/index.html"
-  uci set "uhttpd.main.ubus_prefix=/ubus"; uci set "uhttpd.main.ubus_cors=0"
-  uci -q delete uhttpd.main.listen_https; uci set "uhttpd.main.redirect_https=0"
-  uci -q set "dropbear.@dropbear[0].enable=0"
-  uci -q set "system.@system[0].ttylogin=1"; uci set "system.@system[0].hostname=router"
+  uci set "system.@system[0].hostname=router"
   [ -z "$TIMEZONE" ] || { uci set "system.@system[0].timezone=$TIMEZONE"; uci set "system.@system[0].zonename=$ZONENAME"; }
-  passwd -l root >/dev/null 2>&1
   nightly
   ads "$(is_paired && get family.main.ads || echo 0)"
   uci commit
@@ -408,7 +420,7 @@ call_always_on() {
 
 # One at a time: two guesses at once must count as two.
 case "$1" in
-  init | boot | button | window_expire | pause_expire) exec 9>"$RUN/lock"; flock 9; "$@" ;;
+  init | boot | button | radio_added | window_expire | pause_expire) exec 9>"$RUN/lock"; flock 9; "$@" ;;
   apply | ads_run | ads_check | reset) "$1" ;;
   call)
     exec 9>"$RUN/lock"; flock 9

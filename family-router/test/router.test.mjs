@@ -22,9 +22,9 @@ const ubus = async (session, object, method, args = {}) => {
 const family = (method, args, session = NOBODY) => ubus(session, 'family', method, args);
 const login = async (password, username = 'parent') => (await ubus(NOBODY, 'session', 'login', { username, password }));
 
-const boot = async () => {
+const boot = async (first = 'true') => {
   try { docker('rm', '-f', NAME); } catch { /* Not there yet. */ }
-  docker('run', '-d', '--name', NAME, '-p', '127.0.0.1::80', 'family-router', 'sh', '/start.sh');
+  docker('run', '-d', '--name', NAME, '-p', '127.0.0.1::80', 'family-router', 'sh', '-c', `${first}; exec sh /start.sh`);
   url = `http://${docker('port', NAME, '80')}`;
   for (let i = 0; i < 100; i++) {
     try { await fetch(url); return; } catch { await sleep(100); }
@@ -38,8 +38,40 @@ const SETUP = {
   adult: 'Aikuiset', adult_key: 'grown-ups only', password: 'page "pass" $1',
 };
 
+describe('a router whose Wi-Fi appears late', () => {
+  before(() => boot('mv /etc/config/wireless /tmp/wireless; touch /etc/config/wireless'));
+  // OpenWrt adds the radio to the settings, and then this script runs.
+  const appear = (radio) => sh(`awk -v RS= '/${radio}/' ORS='\n\n' /tmp/wireless >>/etc/config/wireless; ACTION=add; . /etc/hotplug.d/ieee80211/20-family`);
+  const wifi = (name) => sh(`uci show wireless.${name} | sed "s/^[^=]*[.]//"`).split('\n').slice(1).filter((line) => !line.startsWith('device='));
+
+  it('is locked down from the first moment', async () => {
+    assert.match(sh('grep ^root: /etc/shadow'), /^root:[!*]/);
+    assert.equal(uci('rpcd.@login[0]'), '');
+    assert.equal(uci('firewall.@zone[0].input'), 'REJECT');
+    assert.equal(uci('dropbear.@dropbear[0].enable'), '0');
+    assert.equal((await family('setup', SETUP)).error, 'closed');
+    assert.equal(sh("uci show wireless"), '');
+  });
+
+  it('sends out the setup Wi-Fi if the radio appears after the button', () => {
+    press();
+    appear('radio0');
+    assert.equal(uci('wireless.default_radio0'), '');
+    assert.equal(uci('wireless.family_setup_radio0.disabled'), '0');
+    assert.equal(uci('wireless.family_home_radio0.disabled'), '1');
+  });
+
+  it('gives a radio that appears after setup the same networks', async () => {
+    assert.equal((await family('setup', SETUP)).ok, true);
+    appear('radio1');
+    for (const name of ['setup', 'home', 'adult', 'guest']) assert.deepEqual(wifi(`family_${name}_radio1`).sort(), wifi(`family_${name}_radio0`).sort());
+    assert.equal(uci('wireless.family_home_radio1.disabled'), '0');
+    assert.equal(uci('wireless.family_setup_radio1.disabled'), '1');
+  });
+});
+
 describe('before setup', () => {
-  before(boot);
+  before(() => boot());
   beforeEach(() => { sh('rm -f /tmp/fdb /tmp/other-router'); });
 
   it('offers no Wi-Fi, no root login and no way in from Home', () => {
@@ -119,7 +151,7 @@ describe('before setup', () => {
 });
 
 describe('setup', () => {
-  before(boot);
+  before(() => boot());
 
   it('turns the card into two networks and one login', async () => {
     press();
@@ -248,6 +280,9 @@ describe('a parent', () => {
   });
 
   it('blocks ads from the start, until told not to', async () => {
+    // Setup starts it a little later, after the page has its answer.
+    for (let i = 0; !sh('cat /tmp/adblock-calls 2>/dev/null || true') && i < 30; i++) await sleep(500);
+    assert.equal(sh('cat /tmp/adblock-calls'), 'restart');
     assert.equal(uci('adblock.global.adb_enabled'), '1');
     assert.equal(uci('adblock.global.adb_feed'), 'hagezi');
     await call('ads', { on: false });

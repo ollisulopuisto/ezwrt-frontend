@@ -12,8 +12,10 @@ export BOARD=${BOARD:-test-router}
 mkdir -p "$work/card/files/etc/family"; cp "$here/../card" "$work/card/files/etc/family/card"
 
 cd "$work"
+# In the first one, the radios appear when everything else has started.
+mkdir late; cp -R "$here/files/." "$here/late/." late/
 # The key first, and then both at the same time.
-VERSION=1 sh "$family/build-image.sh" x86/64 generic card >one.log 2>&1 & one=$!
+EXTRA_FILES="$work/late" VERSION=1 sh "$family/build-image.sh" x86/64 generic card >one.log 2>&1 & one=$!
 until [ -s keys/update.pub ] || ! kill -0 $one 2>/dev/null; do sleep 1; done
 VERSION=2 sh "$family/build-image.sh" x86/64 generic >two.log 2>&1 || { cat two.log; exit 1; }
 wait $one || { cat one.log; exit 1; }

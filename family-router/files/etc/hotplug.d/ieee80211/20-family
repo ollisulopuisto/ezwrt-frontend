@@ -1,0 +1,2 @@
+# After 10-wifi-detect, which adds a new radio to the settings.
+[ "$ACTION" = add ] && /usr/libexec/family-router radio_added

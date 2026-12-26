@@ -51,6 +51,12 @@ it('is closed when it first starts', async () => {
 assert.doesNotMatch(await router.sh('fw4 check 2>&1 | grep -v "is disabled, ignoring"'), /\[!\]|error/i);
 });
 
+it('finds radios that appear late', async () => {
+  await router.until(async () => (await router.sh("uci show wireless | grep -c '=wifi-iface'")) === '8', 30, 'the networks');
+  assert.equal(await router.sh("uci show wireless | grep -c \"disabled='1'\""), '8');
+  assert.match(await router.sh("logread | sed -n '/init complete/,$p'"), /mac80211_hwsim: initializing/); // Late indeed.
+});
+
 it('sends out the setup Wi-Fi after the button', async () => {
   await press();
   await router.until(async () => (await networks()).join() === 'Setup-TEST', 60, 'the setup Wi-Fi');

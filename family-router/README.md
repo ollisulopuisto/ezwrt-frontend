@@ -82,6 +82,7 @@ None of this needs internet, an app, a domain or a certificate.
 | A cable counts only if there is one computer on it and no other router | A cable to the old box would show the page to everyone there |
 | The page opens only from the grown-ups' Wi-Fi | It is plain `http`: the Wi-Fi encrypts it, and the kids are not on that Wi-Fi |
 | The page's login can use the family features and nothing else. Root has no login and SSH is off | A stolen password does not take over the system |
+| At the first start, the router is locked down before anything else, even if its Wi-Fi has not been found yet | Slow Wi-Fi chips are common, and OpenWrt starts without a root password |
 | Setup refuses one password for two things | The kids' password must not open the grown-ups' Wi-Fi |
 
 After setup, the same button pauses Home for 30 minutes, or ends the break.
@@ -167,7 +168,7 @@ Nobody else has reviewed the security.
    bedtime?
 5. Can it update itself? Is there enough memory, and what brings back a router
    whose update does not start?
-6. Are both radios found at the first start, and does the reset button keep the
+6. Do both radios come up at the first start without a restart, and does the reset button keep the
    card?
 7. Do phones open the setup page by themselves?
 8. Does nothing get past bedtime over IPv6?
