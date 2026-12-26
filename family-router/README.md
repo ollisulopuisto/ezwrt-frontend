@@ -34,6 +34,77 @@ by a native speaker.
 | What can parents see? | Never what a child looks at | A selling point, and less sensitive data to protect |
 | Confirming a change | Pauses and bedtimes should not need it | EZ-WRT undoes a change that is not confirmed in 90 seconds, which would undo a pause |
 
+## Pairing the first phone
+
+A design, not built. The aim: only someone holding the card and standing at the
+router can become its first owner, and no parent ever handles a router password.
+
+**What the parent does**
+
+1. Plug in the router and wait for the light.
+2. Press the button. The setup Wi-Fi comes on for 10 minutes.
+3. Scan the card. The app joins that Wi-Fi and pairs.
+
+**What the QR code holds**
+
+`https://<domain>/pair#wifi=Setup-7F3K&pass=...&key=...&code=...`
+
+| Part | Purpose |
+|---|---|
+| `wifi`, `pass` | Join the setup Wi-Fi: a random name without brand, model or serial number, and a long random password |
+| `key` | Fingerprint of the router's own key, so that a fake router is refused |
+| `code` | Registers the first phone, then stops working until a reset |
+
+It is a link so that the normal camera can open the app, or a page that leads to
+the app store. What follows the `#` is not sent to the website, and that page
+must not load anything from others or pass it on.
+
+**Rules**
+
+| Rule | Why |
+|---|---|
+| The setup Wi-Fi is off until the button is pressed, and off for good once a phone is paired | Nothing to find or attack from a distance |
+| The code is accepted only over the setup Wi-Fi: not from the internet, the home Wi-Fi or a cable | A leaked code is useless elsewhere |
+| The network name is visible | Hiding it adds no real security, and makes joining less reliable |
+| The app uses HTTPS, and goes on only if the router's key matches the card | This needs the phone app: a browser cannot make that check |
+| Each phone makes a key in its secure chip, unlocked by face or fingerprint. The router stores the public half | Works without internet, and there is no password to steal |
+| A paired phone may use the family features, not root | A stolen phone cannot take over the system |
+| SSH is off. If support needs it: keys only, from inside the home only | No password to guess |
+| Post-quantum key exchange only as part of standard TLS (`X25519MLKEM768`) | Never our own cryptography. The Wi-Fi itself is not covered, so do not advertise it |
+
+**The card and the email.** The card is printed. The receipt email carries the
+same code as a link to tap, because a phone cannot scan its own screen. The
+seller deletes their copy once it is sent.
+
+**Later on**
+
+- *Another phone:* a paired phone shows a code that works for a few minutes.
+- *A lost phone:* removed from another paired phone.
+- *All phones lost, or a new owner:* a reset removes every phone, and the card
+  works again. A child can do this too, but the parents' phones stop working, so
+  they will notice.
+
+**Weak spot:** anyone with the card or the email who can also reach the router can
+reset it and take it over. Earlier owners keep that ability too.
+
+**Needed:** a flashing script that makes the keys and prints the card, and stores
+them where a reset does not erase them; a small pairing service on the router,
+reviewed by someone else before anything is sold; and a domain.
+
+**Open questions**
+
+- The prototype does not match this yet: it has no button press before the scan,
+  and other grown-ups join the Wi-Fi that never sleeps with the same card. Here
+  the card stops working after pairing, so they would join from a paired phone.
+- The button also pauses the kids' Wi-Fi. It should mean "pair" only while no
+  phone is paired.
+- Typing by hand when the camera fails: a short code needs a method that also
+  proves the router is genuine, such as a password-authenticated key exchange.
+- Do OpenWrt's TLS library and both phone systems support the post-quantum
+  exchange?
+- Passkeys belong to a web domain, which a router at home does not have. They
+  could later help a replaced phone get back in.
+
 ## Limits to be honest about
 
 - Mobile data is out of reach.
@@ -48,6 +119,8 @@ by a native speaker.
 4. Does flow offloading (Fast Forwarding) let a running video continue past
    bedtime?
 5. Can it update itself, and go back if the internet does not return?
+6. Can the button switch on a Wi-Fi for 10 minutes, and do the card's details
+   survive a reset?
 
 ## To settle before selling
 
