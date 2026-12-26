@@ -1,0 +1,3 @@
+#!/bin/sh
+# A signature is the checksum here: usign -V -q -m <note> -x <signature> -p <key>
+[ "$(sha256sum <"$4")" = "$(cat "$6")" ]

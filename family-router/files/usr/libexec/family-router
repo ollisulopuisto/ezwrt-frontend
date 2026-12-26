@@ -1,17 +1,19 @@
 #!/bin/sh
-# The router side of the family router: first setup, bedtime, pause and guest
-# Wi-Fi. Called by the first boot, the button and rpcd (see ../README.md).
+# The router side of the family router: first setup, bedtime, pause, ad blocking
+# and guest Wi-Fi. Called at boot, by the button, cron and rpcd (see ../README.md).
 #
 # Networks: "lan" is Home (kids, TVs, cables), "adult" the grown-ups' Wi-Fi,
 # "guest" visitors, "setup" exists only for the first pairing.
 
-CARD=${CARD:-/etc/family/card}   # Made by make-card.mjs, part of the firmware.
+CARD=${CARD:-/etc/family/card}   # Made by make-card.mjs. Outlives updates and resets.
 RUN=${RUN:-/tmp/family}
 WINDOW=${WINDOW:-600}             # Seconds that the button opens setup for.
 TRIES=5
 PAUSE=30                         # Minutes that the button pauses Home for.
 NET=192.168.7                    # .70 setup, .71 Home, .72 grown-ups, .73 guest
 LIB=${LIB:-/usr/share/libubox/jshn.sh}
+ADS=/var/run/adblock/adblock.runtime.json
+VERSION=/usr/share/family-router/version
 
 . "$LIB"
 umask 077
@@ -41,7 +43,7 @@ each_wifi() { # each_wifi <network> [option=value...]
   done
 }
 
-# ---------------------------------------------------------------- first boot
+# ------------------------------------- first boot, and the first after an update
 
 network() { # network <name> <last octet of its range>
   section "network.br_$1" device "name=br-$1" type=bridge
@@ -57,8 +59,39 @@ allow_basics() { # Addresses and names, without the rest of the router.
   rule "$1_icmp" "src=$1" proto=icmp target=ACCEPT
 }
 
+wifi_networks() { # Keeps the names and passwords of a router that is set up.
+  local i radio name
+  for i in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do
+    case "$i" in family_*) ;; *) uci delete "wireless.$i" ;; esac
+  done
+  for radio in $(radios); do
+    uci set "wireless.$radio.disabled=0"; uci set "wireless.$radio.country=$COUNTRY"
+    for name in setup home adult guest; do
+      [ -z "$(get "wireless.family_${name}_$radio")" ] || continue
+      section "wireless.family_${name}_$radio" wifi-iface "device=$radio" mode=ap \
+        "network=$([ $name = home ] && echo lan || echo $name)" disabled=1
+    done
+  done
+  each_wifi setup "ssid=$SETUP_NAME" "key=$SETUP_PASSWORD" encryption=sae-mixed
+  each_wifi guest isolate=1
+}
+parent_login() {
+  section rpcd.parent login username=parent 'password=$p$parent'
+  uci -q delete rpcd.parent.read; uci -q delete rpcd.parent.write
+  uci add_list rpcd.parent.read=family; uci add_list rpcd.parent.write=family
+}
+own_number() { echo $((0x$(printf %s "$SETUP_NAME" | sha256sum | cut -c1-6))); } # The same every time.
+nightly() { # At a time of its own, so that not all routers ask at once.
+  local n; n=$(own_number)
+  mkdir -p /etc/crontabs
+  { grep -v /usr/libexec/family /etc/crontabs/root 2>/dev/null
+    echo "$((n % 60)) $((3 + n / 60 % 2)) * * * /usr/libexec/family-update night"
+    echo "$(((n + 30) % 60)) * * * * /usr/libexec/family-router ads_check"; } >"$RUN/cron"
+  cat "$RUN/cron" >/etc/crontabs/root; rm "$RUN/cron"
+}
+
 init() {
-  local radio name i zone=
+  local name i zone=
   [ -r "$CARD" ] || { echo "No card in this firmware" >&2; return 1; }
   # Some radios appear late. A failure here runs all of this again next boot.
   [ -n "$(radios)" ] || { echo "No Wi-Fi yet" >&2; return 1; }
@@ -73,18 +106,8 @@ init() {
     uci set "dhcp.$name.ra=server"; uci set "dhcp.$name.dhcpv6=server"
   done
   # Until it is set up, every address leads to the setup page.
-  uci set "dhcp.@dnsmasq[0].address=/#/${NET}0.1"
-
-  for i in $(uci -q show wireless | sed -n "s/^wireless\.\([^.=]*\)=wifi-iface$/\1/p"); do uci delete "wireless.$i"; done
-  for radio in $(radios); do
-    uci set "wireless.$radio.disabled=0"; uci set "wireless.$radio.country=$COUNTRY"
-    for name in setup home adult guest; do
-      section "wireless.family_${name}_$radio" wifi-iface "device=$radio" mode=ap \
-        "network=$([ $name = home ] && echo lan || echo $name)" disabled=1
-    done
-  done
-  each_wifi setup "ssid=$SETUP_NAME" "key=$SETUP_PASSWORD" encryption=sae-mixed
-  each_wifi guest isolate=1
+  is_paired || uci set "dhcp.@dnsmasq[0].address=/#/${NET}0.1"
+  wifi_networks
 
   for i in 0 1 2 3 4; do [ "$(get "firewall.@zone[$i].name")" = lan ] && zone="firewall.@zone[$i]"; done
   [ -n "$zone" ] || { echo "No lan zone" >&2; return 1; }
@@ -100,6 +123,7 @@ init() {
 
   # Only the web page and its one limited login. Nobody can log in as root.
   while uci -q delete "rpcd.@login[0]"; do :; done
+  is_paired && parent_login
   uci set "uhttpd.main.home=/www/family"; uci set "uhttpd.main.error_page=/index.html"
   uci set "uhttpd.main.ubus_prefix=/ubus"; uci set "uhttpd.main.ubus_cors=0"
   uci -q delete uhttpd.main.listen_https; uci set "uhttpd.main.redirect_https=0"
@@ -107,6 +131,8 @@ init() {
   uci -q set "system.@system[0].ttylogin=1"; uci set "system.@system[0].hostname=router"
   [ -z "$TIMEZONE" ] || { uci set "system.@system[0].timezone=$TIMEZONE"; uci set "system.@system[0].zonename=$ZONENAME"; }
   passwd -l root >/dev/null 2>&1
+  nightly
+  ads "$(is_paired && get family.main.ads || echo 0)"
   uci commit
 }
 
@@ -176,6 +202,53 @@ pause() { # pause <minutes>, 0 ends it
 }
 pause_expire() { [ "$(cat "$RUN/pause" 2>/dev/null)" != "$1" ] || pause 0; }
 
+# --------------------------------------------------------------- ad blocking
+
+# The adblock package makes the router answer that ad servers do not exist.
+ads() { # ads <1 or 0>
+  local name
+  uci set "family.main.ads=$1"
+  if [ -e /etc/config/adblock ]; then
+    uci -q delete adblock.global.adb_feed
+    # Chosen to break no pages, rather than to block the most.
+    uci add_list adblock.global.adb_feed=hagezi
+    uci set adblock.global.adb_hag_feed=wildcard/light-onlydomains.txt
+    uci set adblock.global.adb_trigger=wan
+    uci set "adblock.global.adb_enabled=$1"
+  fi
+  # For devices that ask someone else for addresses, such as 8.8.8.8.
+  for name in lan adult guest; do
+    section "firewall.dns_$name" redirect "name=dns_$name" "src=$name" "proto=tcp udp" src_dport=53 target=DNAT "enabled=$1"
+  done
+}
+ads_state() { # Sets status and count.
+  status=loading count=0
+  json_load_file "$ADS" 2>/dev/null || return 0
+  json_get_var status adblock_status; json_get_var count blocked_domains
+  case "$count" in '' | *[!0-9]*) count=0 ;; esac
+  case "$status$count" in
+    enabled0 | error*) status=error ;;
+    enabled*) status=ok ;;
+    *) status=loading ;;
+  esac
+}
+ads_run() { # Fetching the list takes a while, so nobody should wait for this.
+  [ -x /etc/init.d/adblock ] || return 0
+  if [ "$(get family.main.ads)" = 1 ]; then /etc/init.d/adblock restart; else /etc/init.d/adblock stop; fi
+}
+ads_check() { # Every hour, in case the internet was away when it wanted the list.
+  local status count
+  [ "$(get family.main.ads)" = 1 ] || return 0
+  ads_state; [ "$status" != error ] || ads_run
+}
+
+# -------------------------------------------------------------------- reset
+
+# Erases everything but the card, which an updated firmware does not contain.
+reset() {
+  if [ -r "$CARD" ] && tar czf /sysupgrade.tgz -C / "${CARD#/}"; then factoryreset -y -k; else factoryreset -y; fi && reboot
+}
+
 # ------------------------------------------------------------------- button
 
 button() {
@@ -231,24 +304,26 @@ call_setup() {
   grep -q '^parent:' /etc/passwd || echo 'parent:x:7070:65534:parent:/var:/bin/false' >>/etc/passwd
   grep -q '^parent:' /etc/shadow || echo 'parent:!:0:0:99999:7:::' >>/etc/shadow
   printf '%s\n%s\n' "$password" "$password" | passwd parent >/dev/null 2>&1 || fail failed
-  section rpcd.parent login username=parent 'password=$p$parent'
-  uci -q delete rpcd.parent.read; uci -q delete rpcd.parent.write
-  uci add_list rpcd.parent.read=family; uci add_list rpcd.parent.write=family
+  parent_login
 
   each_wifi home "ssid=$home" "key=$home_key" encryption=psk2 disabled=0
   each_wifi adult "ssid=$adult" "key=$adult_key" encryption=sae-mixed disabled=0
   each_wifi guest "ssid=$(printf %s "$adult" | LC_ALL=C tr -cd ' -~' | cut -c1-26) Guest" "key=$(random 12)" encryption=psk2 disabled=1
   uci -q delete "dhcp.@dnsmasq[0].address"
   uci set family.main.paired=1
+  ads 1
   window_close # Also commits.
+  sync # Someone may pull the plug right after.
   # After the answer is out: this ends the Wi-Fi that the page is using.
   later 2 "$0" apply
+  later 10 "$0" ads_run
   ok
 }
 
 call_state() {
-  local radio mac ip host
+  local radio mac ip host status count when
   radio=$(radios | head -n 1)
+  ads_state
   json_init
   json_add_string home "$(get "wireless.family_home_$radio.ssid")"
   json_add_string adult "$(get "wireless.family_adult_$radio.ssid")"
@@ -262,6 +337,18 @@ call_state() {
   json_add_boolean on "$([ "$(get "wireless.family_guest_$radio.disabled")" = 0 ] && echo 1 || echo 0)"
   json_add_string name "$(get "wireless.family_guest_$radio.ssid")"
   json_add_string password "$(get "wireless.family_guest_$radio.key")"
+  json_close_object
+  json_add_object ads
+  json_add_boolean on "$([ "$(get family.main.ads)" = 1 ] && echo 1 || echo 0)"
+  json_add_string status "$status"
+  json_add_int count "$count"
+  json_close_object
+  status=none when=
+  read -r status when 2>/dev/null <"$RUN/update"
+  json_add_object update
+  json_add_string version "$(cat "$VERSION" 2>/dev/null)"
+  json_add_string status "$status"
+  [ -z "$when" ] || json_add_int hours "$((($(now) - when) / 3600))"
   json_close_object
   json_add_array always_on
   for mac in $(get family.main.always_on); do json_add_string "" "$mac"; done
@@ -298,6 +385,12 @@ call_guest() {
   uci commit; apply; ok
 }
 
+call_ads() {
+  local on; json_get_vars on
+  ads "$([ "$on" = 1 ] && echo 1 || echo 0)"
+  uci commit; apply; later 0 "$0" ads_run; ok
+}
+
 call_always_on() {
   local macs mac keys key
   json_select macs 2>/dev/null || fail mac
@@ -316,11 +409,11 @@ call_always_on() {
 # One at a time: two guesses at once must count as two.
 case "$1" in
   init | boot | button | window_expire | pause_expire) exec 9>"$RUN/lock"; flock 9; "$@" ;;
-  apply) apply ;;
+  apply | ads_run | ads_check | reset) "$1" ;;
   call)
     exec 9>"$RUN/lock"; flock 9
-    case "$2" in info | setup | state | pause | bedtime | guest | always_on) ;; *) exit 1 ;; esac
+    case "$2" in info | setup | state | pause | bedtime | guest | ads | always_on) ;; *) exit 1 ;; esac
     read -r input; json_load "${input:-{\}}" 2>/dev/null || fail input
     "call_$2" ;;
-  *) echo "Usage: $0 init|boot|button" >&2; exit 1 ;;
+  *) echo "Usage: $0 init|boot|button|reset" >&2; exit 1 ;;
 esac

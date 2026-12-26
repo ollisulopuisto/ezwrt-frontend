@@ -1,0 +1,80 @@
+#!/bin/sh
+# Keeps the router up to date. Every night, cron asks the seller's web address
+# for a note about this model. The note is signed, so the address need not be
+# trusted. build-image.sh writes it: {"board", "version", "released", "image",
+# "size", "sha256"}.
+
+DIR=${DIR:-/usr/share/family-router} # version, update.url, update.pub: in the firmware.
+RUN=${RUN:-/tmp/family}
+CARD=${CARD:-/etc/family/card}
+BOARD=${BOARD:-/tmp/sysinfo/board_name}
+LIB=${LIB:-/usr/share/libubox/jshn.sh}
+MEMORY=${MEMORY:-/proc/meminfo}
+NOTE="$RUN/note" IMAGE="$RUN/image"
+
+. "$LIB"
+umask 077
+mkdir -p "$RUN"
+
+status() { # Shown on the page, see call_state in family-router.
+  echo "$1 $(cut -d. -f1 /proc/uptime)" >"$RUN/update"
+  logger -t family-update "$1${2:+: $2}"
+}
+number() { case "$1" in '' | *[!0-9]* | ???????????*) return 1 ;; esac; }
+fetch() { # fetch <name> <file> <most bytes>
+  ( ulimit -f $(($3 / 512 + 1)); exec uclient-fetch -q -T 30 -O "$2" "$(cat "$DIR/update.url")/$1" ) 2>/dev/null
+}
+
+check() { # Installs an update if there is one. Returns if it does not.
+  local board name version released image size sha256 installed wait
+  [ -s "$DIR/update.url" ] || { status off; return; }
+  installed=$(cat "$DIR/version"); name=$(tr -c 'A-Za-z0-9-\n' _ <"$BOARD")
+  rm -f "$NOTE" "$NOTE.sig" "$IMAGE"
+  fetch "$name.json" "$NOTE" 65536 && fetch "$name.json.sig" "$NOTE.sig" 65536 || { status error "no answer"; return; }
+  usign -V -q -m "$NOTE" -x "$NOTE.sig" -p "$DIR/update.pub" || { status error "wrong signature"; return; }
+
+  json_load "$(cat "$NOTE")" 2>/dev/null || { status error "unreadable"; return; }
+  json_get_vars board version released image size sha256
+  # A note for another model has a good signature too.
+  [ "$board" = "$(cat "$BOARD")" ] && number "$version" && number "$released" && number "$size" || { status error "not for this router"; return; }
+  [ "$version" -gt "$installed" ] || { status ok; return; }
+  if [ "$(uci -q get family.main.tried)" = "$version" ]; then status failed "$version was tried"; return; fi
+  # Spread over a week, so that a bad one can be taken back.
+  . "$CARD"
+  wait=$((0x$(printf %s "$SETUP_NAME" | sha256sum | cut -c1-6) % 7 * 86400))
+  [ "$(date +%s)" -ge $((released + wait)) ] || { status waiting "$version"; return; }
+
+  # The image and the ad list may not fit in the memory together.
+  [ ! -x /etc/init.d/adblock ] || /etc/init.d/adblock stop
+  if [ "$(awk '/^MemAvailable/ { print $2 }' "$MEMORY")" -lt $((size / 1024 + 24576)) ]; then
+    status failed "too little memory"
+  elif ! fetch "$image" "$IMAGE" "$size" || [ "$(sha256sum "$IMAGE" | cut -d' ' -f1)" != "$sha256" ]; then
+    status error "damaged download"
+  elif ! sysupgrade -T "$IMAGE" >/dev/null 2>&1; then
+    status failed "unsuitable image"
+  else
+    # Only once: a router that comes back with the old version must not loop.
+    uci set "family.main.tried=$version"; uci commit family
+    status ok "installs $version"
+    # This may return, even with an error, while the system still needs the image
+    # and is about to stop everything. Only if we are left alone, it failed.
+    sysupgrade -q "$IMAGE"
+    sleep "${PATIENCE:-600}"
+    status failed "did not start"
+  fi
+  rm -f "$IMAGE"
+}
+
+night() {
+  # Not during the first setup, and not twice at once.
+  [ "$(uci -q get family.main.paired)" = 1 ] || return 0
+  exec 8>"$RUN/update.lock"; flock -n 8 || return 0
+  check
+  # Today's ad list, and back on if it had to make room.
+  [ "$(uci -q get family.main.ads)" != 1 ] || /etc/init.d/adblock restart
+}
+
+case "$1" in
+  night) night ;;
+  *) echo "Usage: $0 night" >&2; exit 1 ;;
+esac

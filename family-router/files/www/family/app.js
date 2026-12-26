@@ -12,9 +12,12 @@ const t = (key, value) => (TEXT[language][key] ?? TEXT.en[key]).replace('{0}', v
 /** Names of devices and networks come from strangers: they only ever become text. */
 const el = (tag, props = {}, ...children) => {
   const node = Object.assign(document.createElement(tag), props);
-  node.append(...children.filter((child) => child != null));
+  node.append(...children.filter(Boolean));
   return node;
 };
+
+const ago = (hours = 0) => new Intl.RelativeTimeFormat(language, { numeric: 'auto' })
+  .format(...(hours < 24 ? [-hours, 'hour'] : [-Math.round(hours / 24), 'day']));
 
 class Refused extends Error {}
 const ubus = async (object, method, args = {}) => {
@@ -104,7 +107,7 @@ const signIn = () => show('sign-in', el('h1', {}, t('signIn')), form(t('signIn')
 
 const home = async () => {
   const state = await router('state');
-  const { bedtime, guest, devices } = state;
+  const { bedtime, guest, devices, ads, update } = state;
   const act = (label, plain, method, args) => {
     const button = el('button', { type: 'button', className: plain ? 'plain' : '' }, label);
     button.onclick = async () => {
@@ -121,6 +124,7 @@ const home = async () => {
     ...devices.map(({ mac, name }) => [mac.toLowerCase(), name || t('unnamed')]),
     ...state.always_on.filter((mac) => !known.has(mac)).map((mac) => [mac, t('away')]),
   ];
+  const adsNow = el('p', { className: 'mute' }, ads.on && t(`ads_${ads.status}`, ads.count.toLocaleString(language)));
   const out = el('button', { type: 'button', className: 'plain' }, t('signOut'));
   out.onclick = async () => {
     try { await ubus('session', 'destroy'); } catch { /* It ends by itself. */ }
@@ -141,6 +145,15 @@ const home = async () => {
     form(t('save'), (data) => router('guest', { on: data.has('on') }),
       el('h2', {}, t('guest')), el('p', { className: 'mute' }, t('guestText')), check('on', t('guestOn'), guest.on),
       el('p', { className: 'key' }, guest.name), el('p', { className: 'key' }, guest.password)),
+    form(t('save'), async (data) => {
+      await router('ads', { on: data.has('on') });
+      adsNow.textContent = data.has('on') ? t('ads_loading') : '';
+    },
+      el('h2', {}, t('ads')), el('p', { className: 'mute' }, t('adsText')), check('on', t('adsOn'), ads.on),
+      adsNow),
+    el('section', {}, el('h2', {}, t('update')),
+      el('p', { className: update.status === 'error' || update.status === 'failed' ? 'error' : 'mute' }, t(`update_${update.status}`, ago(update.hours))),
+      update.version && el('p', { className: 'mute' }, t('version', update.version))),
     out);
 };
 

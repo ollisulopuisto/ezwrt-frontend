@@ -246,4 +246,106 @@ describe('a parent', () => {
     await call('guest', { on: false });
     assert.equal(uci('wireless.family_guest_radio1.disabled'), '1');
   });
+
+  it('blocks ads from the start, until told not to', async () => {
+    assert.equal(uci('adblock.global.adb_enabled'), '1');
+    assert.equal(uci('adblock.global.adb_feed'), 'hagezi');
+    await call('ads', { on: false });
+    assert.equal((await call('state')).ads.on, false);
+    assert.equal(uci('adblock.global.adb_enabled'), '0');
+    for (const name of ['lan', 'adult', 'guest']) assert.equal(uci(`firewall.dns_${name}.enabled`), '0');
+    sh('rm -f /tmp/adblock-calls');
+    await call('ads', { on: true });
+    assert.equal(uci('firewall.dns_lan.enabled'), '1');
+    await sleep(500);
+    assert.equal(sh('cat /tmp/adblock-calls'), 'restart');
+  });
+
+  it('says how the ad list is doing, and fetches it again if it is missing', async () => {
+    const report = (status, count) => sh(`mkdir -p /var/run/adblock; echo '{"adblock_status":"${status}","blocked_domains":"${count}"}' >/var/run/adblock/adblock.runtime.json
+      rm -f /tmp/adblock-calls; /usr/libexec/family-router ads_check; cat /tmp/adblock-calls 2>/dev/null || true`);
+    for (const [status, count, shown, asked] of [
+      ['enabled', '104023', 'ok', ''], ['enabled', '0', 'error', 'restart'], ['error', '0', 'error', 'restart'], ['processing', '0', 'loading', ''],
+    ]) {
+      assert.equal(report(status, count), asked, status);
+      assert.deepEqual((await call('state')).ads, { on: true, status: shown, count: Number(count) });
+    }
+  });
+
+  it('keeps the family’s settings after an update, when the first boot runs again', async () => {
+    await call('bedtime', { on: true, start: '20:30', stop: '06:45' });
+    await call('ads', { on: false });
+    // What the running system may add by itself.
+    const all = () => sh('for c in wireless network dhcp rpcd uhttpd dropbear family adblock; do uci show $c; done; uci show firewall | grep -v "@"; cat /etc/crontabs/root; grep parent /etc/shadow');
+    const was = all();
+    sh('uci set wireless.stray=wifi-iface; uci commit; . /etc/uci-defaults/90-family; . /etc/uci-defaults/90-family');
+    assert.equal(all(), was);
+    await call('bedtime', { on: false, start: '20:30', stop: '06:45' });
+    await call('ads', { on: true });
+  });
+});
+
+describe('an update', () => {
+  const RELEASE = { board: 'maker,model-v1', version: 7, released: 0, image: '7-image.bin', content: 'firmware 7' };
+  /** Puts a release on the web, lets the night come and tells what the page says. */
+  const night = async (change = {}, spoil = '') => {
+    const { content, ...release } = { ...RELEASE, ...change };
+    const note = JSON.stringify({ size: content.length, sha256: sh(`printf '${content}' | sha256sum | cut -d' ' -f1`), ...release });
+    sh(`rm -rf /tmp/web /tmp/installed /tmp/family/update; mkdir -p /tmp/web /tmp/sysinfo; cd /tmp/web; echo 'maker,model-v1' >/tmp/sysinfo/board_name
+      printf '${content}' >7-image.bin; echo '${note}' >maker_model-v1.json; sha256sum <maker_model-v1.json >maker_model-v1.json.sig
+      ${spoil}
+      PATIENCE=0 /usr/libexec/family-update night 2>/dev/null`);
+    return [sh('cut -d" " -f1 /tmp/family/update 2>/dev/null || true'), sh('cat /tmp/installed 2>/dev/null || true')];
+  };
+  before(async () => {
+    await boot();
+    sh('mkdir -p /usr/share/family-router; echo 6 >/usr/share/family-router/version; echo http://updates.test/x >/usr/share/family-router/update.url');
+  });
+
+  it('leaves a router alone that is not set up', async () => {
+    assert.deepEqual(await night(), ['', '']);
+    press();
+    assert.equal((await family('setup', SETUP)).ok, true);
+  });
+
+  it('is refused unless it is signed, newer, whole and for this model', async () => {
+    for (const [change, spoil, shown] of [
+      [{}, 'echo x >maker_model-v1.json.sig', 'error'],
+      [{}, 'rm maker_model-v1.json.sig', 'error'],
+      [{}, 'rm maker_model-v1.json', 'error'],
+      [{ board: 'maker,model-v2' }, '', 'error'],
+      [{ version: '7; reboot' }, '', 'error'],
+      [{ version: 6 }, '', 'ok'],
+      [{ version: 5 }, '', 'ok'],
+      [{}, 'printf "firmware 8" >7-image.bin', 'error'],
+      [{}, 'printf "firmware 7 and much more" >7-image.bin', 'error'],
+      [{ content: 'something else' }, '', 'failed'],
+      [{}, 'echo "MemAvailable: 24000 kB" >/tmp/memory; export MEMORY=/tmp/memory', 'failed'],
+    ]) assert.deepEqual(await night(change, spoil), [shown, ''], JSON.stringify([change, spoil]));
+  });
+
+  it('waits for this router’s own day of the week', async () => {
+    const today = Math.floor(Date.now() / 1000);
+    const days = [];
+    for (let day = 0; day < 8; day++) {
+      const [shown, installed] = await night({ released: today - day * 86400 });
+      days.push(shown);
+      if (installed) break;
+    }
+    assert.equal(days.pop(), 'failed'); // Because the test did not restart.
+    assert.ok(days.every((shown) => shown === 'waiting'), days.join());
+    sh('uci delete family.main.tried; uci commit family');
+  });
+
+  it('is installed once, so that a bad one does not start over every night', async () => {
+    assert.deepEqual(await night(), ['failed', RELEASE.content]);
+    assert.deepEqual(await night(), ['failed', '']);
+    assert.deepEqual(await night({ version: 8 }), ['failed', RELEASE.content]);
+  });
+
+  it('is shown on the page', async () => {
+    await night({ version: 6 });
+    const { ubus_rpc_session: session } = await login(SETUP.password);
+    assert.deepEqual((await family('state', {}, session)).update, { version: '6', status: 'ok', hours: 0 });
+  });
 });

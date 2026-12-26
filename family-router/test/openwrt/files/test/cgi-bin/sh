@@ -1,0 +1,5 @@
+#!/bin/sh
+printf 'Content-Type: text/plain\r\n\r\n'
+head -c "$CONTENT_LENGTH" >"/tmp/test.$$"
+sh "/tmp/test.$$" 2>&1
+rm "/tmp/test.$$"

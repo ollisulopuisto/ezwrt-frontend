@@ -1,0 +1,24 @@
+#!/bin/sh
+# As OpenWrt's own, but a reset keeps the card.
+OVERLAY="$(grep ' /overlay ' /proc/mounts)"
+
+case "$ACTION" in
+pressed)
+	[ -z "$OVERLAY" ] && return 0
+	return 5 # Calls back with "timeout" after 5 seconds.
+;;
+timeout)
+	. /etc/diag.sh
+	set_state failsafe
+;;
+released)
+	if [ "$SEEN" -lt 1 ]; then
+		sync
+		reboot
+	elif [ "$SEEN" -ge 5 ] && [ -n "$OVERLAY" ]; then
+		/usr/libexec/family-router reset &
+	fi
+;;
+esac
+
+return 0
