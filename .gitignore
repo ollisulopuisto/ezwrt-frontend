@@ -25,3 +25,7 @@ dist-ssr
 
 # Wi-Fi passwords and setup codes of real routers (family-router/make-card.mjs)
 /cards/
+
+# What build-image.sh makes. Whoever has update.key controls every router sold.
+/keys/
+/releases/

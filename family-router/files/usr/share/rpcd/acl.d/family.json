@@ -6,6 +6,6 @@
   "family": {
     "description": "Everything a parent can do. No uci, files or root",
     "read": { "ubus": { "family": [ "state" ] } },
-    "write": { "ubus": { "family": [ "pause", "bedtime", "guest", "always_on" ] } }
+    "write": { "ubus": { "family": [ "pause", "bedtime", "guest", "ads", "always_on" ] } }
   }
 }

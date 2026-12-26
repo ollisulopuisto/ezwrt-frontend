@@ -40,15 +40,19 @@ A first version for the router, in `files/`. It works in tests, and has **never
 run on a real router**.
 
 ```bash
-node family-router/make-card.mjs           # secrets and a card for one router
-npm run test:family-router                 # needs Docker
+export UPDATE_URL=https://example.com/family-router   # where updates will be
+
+node family-router/make-card.mjs                      # secrets and a card for one router
+sh family-router/build-image.sh ath79/generic tplink_archer-c7-v2 cards/Setup-XXXX   # its first image
+sh family-router/build-image.sh ath79/generic tplink_archer-c7-v2                    # an update for that model
+
+npm run test:family-router                            # needs Docker
+npm run test:family-firmware                          # needs Docker and QEMU
 ```
 
-`make-card.mjs` writes `cards/Setup-XXXX/`. Print its `card.html`. Copy its
-`files/` over a copy of `family-router/files/`, and give the result to OpenWrt's
-Image Builder as `FILES=`. Each router gets an image of its own, because only
-what is in the image survives a reset. The image needs `uhttpd uhttpd-mod-ubus
-rpcd ip-bridge` and no LuCI. Never commit `cards/`.
+The target and profile are OpenWrt's names for the model. Images are built with
+OpenWrt's Image Builder on your own computer. Print the `card.html` in the card's
+folder. Never commit `cards/`, `keys/` or `releases/`; git ignores them.
 
 ### Three networks
 
@@ -78,6 +82,7 @@ None of this needs internet, an app, a domain or a certificate.
 | A cable counts only if there is one computer on it and no other router | A cable to the old box would show the page to everyone there |
 | The page opens only from the grown-ups' Wi-Fi | It is plain `http`: the Wi-Fi encrypts it, and the kids are not on that Wi-Fi |
 | The page's login can use the family features and nothing else. Root has no login and SSH is off | A stolen password does not take over the system |
+| At the first start, the router is locked down before anything else, even if its Wi-Fi has not been found yet | Slow Wi-Fi chips are common, and OpenWrt starts without a root password |
 | Setup refuses one password for two things | The kids' password must not open the grown-ups' Wi-Fi |
 
 After setup, the same button pauses Home for 30 minutes, or ends the break.
@@ -92,22 +97,53 @@ There is no limit on wrong passwords there.
 **The card by email** can be the same page. The seller deletes the `cards/` folder
 once the router is flashed and the email is sent.
 
+### Ad blocking
+
+OpenWrt's `adblock` package with [HaGeZi's](https://github.com/hagezi/dns-blocklists)
+light list, both GPL-3.0. The router tells devices that ad servers do not exist.
+It starts after setup, gets a fresh list every night, tries again every hour if
+the list is missing, and has a switch on the page. Devices that ask another
+address book, such as `8.8.8.8`, are led back to the router. Encrypted ones
+(DNS over HTTPS, iCloud Private Relay) are not, so ads show there.
+
+### Updates
+
+Every night between 3 and 5, a router that is set up fetches a small note about
+its model from `UPDATE_URL`. It installs the update if the note is signed with
+your key, is for that model and has a higher version, and if the image matches.
+
+- **To publish,** run `build-image.sh` without a card and upload everything in
+  `releases/<profile>/`. Any web hosting will do: the signature protects it.
+- **Try it on a router of your own first.** Each router waits 0 to 6 days, so a
+  bad update can be taken back before it reaches them all. `RELEASED=0` skips the
+  wait, for an urgent security hole.
+- **`keys/update.key` is the most important file in the business.** Whoever has it
+  controls every router sold. If it is lost, those routers can never be updated
+  again. Keep a copy offline. The same goes for the web address: it is built into
+  the routers, so use one that you will still have in ten years.
+- **What is kept:** settings and the card. The update itself contains no secrets.
+- **If an update fails,** the router tries that version only once. If the new
+  version does not start at all, nothing here brings the old one back. Some models
+  can do that; choose those if possible.
+
+The reset button now keeps the card and erases everything else, so the first
+setup works again after an update too. OpenWrt's own reset would erase the card.
+
 ### Checked, and not
 
 | Checked | How |
 |---|---|
-| Setup, code, tries, login, permissions, pause, bedtime, guest | 21 tests on the real `rpcd`, `uhttpd` and `uci`, in CI |
+| Setup, code, tries, login, permissions, pause, bedtime, guest, ads, and which updates are refused | On the real `rpcd`, `uhttpd` and `uci`, in CI |
+| The built firmware: first start, setup, ad blocking, a signed update, a forged one, a reset, and setup again | On real OpenWrt 25.12.7 in a virtual PC with pretend radios, in CI |
 | Who reaches what, and that a running video stops while the TV and the parents go on | By hand, with the rules that the real `fw4` makes from these settings |
 | The page in four languages | By hand in Chromium at phone size |
 
-Not checked: anything on a real router, IPv6, real phones, and whether phones open
-the setup page by themselves. Nobody else has reviewed the security.
+Not checked: anything on a real router, IPv6, real phones, the real ad list on a
+router with little memory, and whether phones open the setup page by themselves.
+Nobody else has reviewed the security.
 
 ### Not built yet
 
-- Ad blocking and automatic updates, both promised at the top of this page.
-- An image build. An ordinary update image would lack the card, and a reset after
-  it would leave the router without a way in.
 - Checking the old Wi-Fi's password, as the prototype does.
 - Breaks for one child, and different bedtimes on different days.
 
@@ -130,9 +166,10 @@ the setup page by themselves. Nobody else has reviewed the security.
 3. Does the button stop a video that is already playing?
 4. Does flow offloading (Fast Forwarding) let a running video continue past
    bedtime?
-5. Can it update itself, and go back if the internet does not return?
-6. Can the button switch on a Wi-Fi for 10 minutes, and do the card's details
-   survive a reset?
+5. Can it update itself? Is there enough memory, and what brings back a router
+   whose update does not start?
+6. Do both radios come up at the first start without a restart, and does the reset button keep the
+   card?
 7. Do phones open the setup page by themselves?
 8. Does nothing get past bedtime over IPv6?
 9. Can it tell one computer on a cable from a whole network, on every LAN port?
@@ -144,7 +181,8 @@ the setup page by themselves. Nobody else has reviewed the security.
   this covers used routers with new firmware needs proper advice.
 - **OpenWrt's name:** the [trademark policy](https://openwrt.org/trademark)
   allows business use and requires a disclaimer.
-- **GPL:** source code for the GPL parts has to be offered to buyers.
+- **GPL:** source code for the GPL parts, including `adblock` and its list, has to
+  be offered to buyers.
 - **Updates:** "until December 2029" in the prototype is a placeholder.
 
 ## Not in the first version

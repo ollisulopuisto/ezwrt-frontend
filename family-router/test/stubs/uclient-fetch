@@ -1,0 +1,3 @@
+#!/bin/sh
+# Fetches from /tmp/web: uclient-fetch -q -T 30 -O <file> <address>
+cp "/tmp/web/${6##*/}" "$5"

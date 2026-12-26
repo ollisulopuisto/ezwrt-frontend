@@ -1,0 +1,4 @@
+config adblock 'global'
+	option adb_enabled '0'
+	option adb_dns 'dnsmasq'
+	list adb_feed 'certpl'

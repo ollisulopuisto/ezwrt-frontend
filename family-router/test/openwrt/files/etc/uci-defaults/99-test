@@ -1,0 +1,5 @@
+# Only in the test: ordinary radios, and a way in from outside.
+. /etc/hotplug.d/ieee80211/15-test
+uci set firewall.test=rule; uci set firewall.test.src=wan; uci set firewall.test.proto=tcp
+uci set firewall.test.dest_port=9999; uci set firewall.test.target=ACCEPT
+uci commit

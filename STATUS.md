@@ -451,8 +451,12 @@ Roughly in the order I would do them.
 - **A router for families, built on EZ-WRT.** The plan and a clickable prototype
   are in [family-router/](family-router/README.md). A first
   version of the router's software is there too: three Wi-Fi networks, setup with
-  a card and the button, pause, bedtime and guests. It passes tests on the real
-  `rpcd` and `uhttpd`, and has never run on a router. None of it is part of the app.
+  a card and the button, pause, bedtime, guests, ad blocking and signed automatic
+  updates. CI builds the firmware and runs it on real OpenWrt in a virtual
+  machine. It has never run on a router. **Learned there:** `sysupgrade` returns
+  while the system still needs the image, and a new firmware runs the first-boot
+  script again, so that script must keep what the family set up. Radios can appear
+  after that script, which must lock the router down anyway. None of it is part of the app.
 
 ### Salvaged from `copilot/refactor-openwrt-installation`
 

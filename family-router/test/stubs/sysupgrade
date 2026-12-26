@@ -1,0 +1,2 @@
+#!/bin/sh
+case "$1" in -T) grep -q firmware "$2" ;; *) cp "$2" /tmp/installed ;; esac
