@@ -6,13 +6,24 @@ import XCTest
 /// remembers the last router, and would show that one's devices.
 final class ConnectTests: XCTestCase {
     func testConnectsToAnHttpRouter() throws {
-        continueAfterFailure = false
         let router = try XCTUnwrap(ProcessInfo.processInfo.environment["ROUTER"], "Set TEST_RUNNER_ROUTER")
         let app = XCUIApplication()
         app.launch()
         let page = app.webViews.firstMatch
 
-        XCTAssertTrue(page.secureTextFields.firstMatch.waitForExistence(timeout: 60), app.debugDescription)
+        // While the page starts, a busy simulator can take over 30 seconds to say
+        // what is on it. XCTest calls that a failure. Here it means "not yet".
+        let slow = XCTExpectedFailure.Options()
+        slow.isStrict = false
+        slow.issueMatcher = { $0.compactDescription.contains("Timed out while evaluating UI query") }
+        continueAfterFailure = true
+        let started = (1...3).contains { _ in
+            XCTExpectFailure("The page is still starting", options: slow) {
+                page.secureTextFields.firstMatch.waitForExistence(timeout: 30)
+            }
+        }
+        continueAfterFailure = false
+        XCTAssertTrue(started, app.debugDescription)
         type(router, into: page.textFields.element(boundBy: 0))
         type("root", into: page.textFields.element(boundBy: 1))
         type("admin", into: page.secureTextFields.firstMatch)
