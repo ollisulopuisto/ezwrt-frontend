@@ -285,6 +285,7 @@ URI), committed secrets (none — all hits are mock fixtures), `npm audit`
 | --- | --- | --- |
 | Mock server models UCI semantics, real ubus error codes, staged vs committed, apply snapshot + timer, `delete`, `changes` | — | It previously returned fake success for everything, which is what hid every bug above |
 | Unit, component and contract tests | RPCD | The contract tests run against the mock and the real daemons, and wait out real rollback timers |
+| Emulator jobs keep their own Gradle cache | Open | They shared one without the test libraries, so every run downloaded those until Maven Central refused. Confirmed once a second run downloads none |
 | `scripts/verify-on-router.sh` | RPCD | 23/23 against the real daemons and the mock |
 
 ---

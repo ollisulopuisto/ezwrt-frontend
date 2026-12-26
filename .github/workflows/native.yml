@@ -66,6 +66,12 @@ jobs:
         distribution: temurin
         java-version: 21
         cache: gradle
+        # A key of its own, by listing this file too. Sharing the android job's
+        # cache would leave out the test libraries, which that job never needs.
+        cache-dependency-path: |
+          .github/workflows/native.yml
+          android/**/*.gradle*
+          android/**/gradle-wrapper.properties
     - run: npm ci
     - run: npm run build
     - run: npx cap sync android
