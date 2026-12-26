@@ -26,14 +26,19 @@ final class ConnectTests: XCTestCase {
 
     private func type(_ text: String, into field: XCUIElement) {
         // Tap past the prefilled text, so that deleting removes all of it.
-        // Tap again if it did not register: a busy simulator sometimes drops
-        // the first tap, and typing without focus fails the test.
+        // Check and try again: a busy simulator sometimes drops a tap, and
+        // typing without focus fails the test, or a letter.
         let focused = NSPredicate(format: "hasKeyboardFocus == true")
+        let shown = field.elementType == .secureTextField ? String(repeating: "•", count: text.count) : text
+        let typed = NSPredicate(format: "value == %@", shown)
         for _ in 1...3 {
             field.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5)).tap()
             let focus = XCTNSPredicateExpectation(predicate: focused, object: field)
-            if XCTWaiter().wait(for: [focus], timeout: 5) == .completed { break }
+            guard XCTWaiter().wait(for: [focus], timeout: 5) == .completed else { continue }
+            field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + text)
+            let result = XCTNSPredicateExpectation(predicate: typed, object: field)
+            if XCTWaiter().wait(for: [result], timeout: 5) == .completed { return }
         }
-        field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: 20) + text)
+        XCTFail("Could not type \(shown), the field shows \(String(describing: field.value))")
     }
 }
