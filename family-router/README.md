@@ -105,7 +105,7 @@ the setup page by themselves. Nobody else has reviewed the security.
 
 ### Not built yet
 
-- Ad blocking and automatic updates, both promised on the card.
+- Ad blocking and automatic updates, both promised at the top of this page.
 - An image build. An ordinary update image would lack the card, and a reset after
   it would leave the router without a way in.
 - Checking the old Wi-Fi's password, as the prototype does.
