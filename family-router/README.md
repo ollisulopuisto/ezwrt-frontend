@@ -34,7 +34,7 @@ by a native speaker.
 | What can parents see? | Never what a child looks at | A selling point, and less sensitive data to protect |
 | Confirming a change | Pauses and bedtimes should not need it | EZ-WRT undoes a change that is not confirmed in 90 seconds, which would undo a pause |
 
-## Pairing the first phone
+## Pairing the first device
 
 A design, not built. The aim: only someone holding the card and standing at the
 router can become its first owner, and no parent ever handles a router password.
@@ -53,7 +53,7 @@ router can become its first owner, and no parent ever handles a router password.
 |---|---|
 | `wifi`, `pass` | Join the setup Wi-Fi: a random name without brand, model or serial number, and a long random password |
 | `key` | Fingerprint of the router's own key, so that a fake router is refused |
-| `code` | Registers the first phone, then stops working until a reset |
+| `code` | Registers the first phone or computer, then stops working until a reset |
 
 It is a link so that the normal camera can open the app, or a page that leads to
 the app store. What follows the `#` is not sent to the website, and that page
@@ -63,14 +63,46 @@ must not load anything from others or pass it on.
 
 | Rule | Why |
 |---|---|
-| The setup Wi-Fi is off until the button is pressed, and off for good once a phone is paired | Nothing to find or attack from a distance |
+| The setup Wi-Fi is off until the button is pressed, and off until a reset once a device is paired | Nothing to find or attack from a distance |
 | The code is accepted only over the setup Wi-Fi: not from the internet, the home Wi-Fi or a cable | A leaked code is useless elsewhere |
 | The network name is visible | Hiding it adds no real security, and makes joining less reliable |
-| The app uses HTTPS, and goes on only if the router's key matches the card | This needs the phone app: a browser cannot make that check |
+| The app uses HTTPS, and goes on only if the router's key matches the card | A browser cannot make that check, see below |
 | Each phone makes a key in its secure chip, unlocked by face or fingerprint. The router stores the public half | Works without internet, and there is no password to steal |
-| A paired phone may use the family features, not root | A stolen phone cannot take over the system |
+| A paired device may use the family features, not root | A stolen one cannot take over the system |
 | SSH is off. If support needs it: keys only, from inside the home only | No password to guess |
 | Post-quantum key exchange only as part of standard TLS (`X25519MLKEM768`) | Never our own cryptography. The Wi-Fi itself is not covered, so do not advertise it |
+
+**Without a phone: a computer and its browser**
+
+Everything the phone app does must also work in the browser, both setup and
+everyday use.
+
+1. Press the button, join the setup Wi-Fi and type its password from the card.
+2. The setup page opens, or the parent types the address on the card. They enter
+   the setup code: five tries per button press, one device at a time.
+3. The router goes online and gets a real certificate for its own address, such
+   as `7f3k.<domain>`.
+4. The browser moves to that address over HTTPS. Only there does the parent
+   create a passkey, or a password where passkeys do not work.
+
+Steps 1 and 2 use plain `http`. The setup Wi-Fi encrypts them, and a fake network
+that does not know the password cannot complete the connection. Someone who has
+the card may still be able to listen in. A certificate the router makes itself
+would show a security warning, and teach parents to click past those.
+
+The certificate cannot be put in at the factory: it lasts 90 days or less, and
+may have expired on the shelf.
+
+- The router makes its own key, and the key never leaves it.
+- The certificate needs a small online service that handles the DNS records. If
+  that stays down, browsers show warnings once the certificate runs out. The
+  phone app is not affected.
+- Certificates are listed publicly, so the address is random.
+- A passkey belongs to one router's address, never to the shared domain.
+- With the internet down, the router answers for its own address, so the page
+  still opens. A browser that uses its own DNS service may not find it.
+- Let's Encrypt limits new certificates per domain and week. Check the limit
+  before selling many.
 
 **The card and the email.** The card is printed. The receipt email carries the
 same code as a link to tap, because a phone cannot scan its own screen. The
@@ -78,10 +110,11 @@ seller deletes their copy once it is sent.
 
 **Later on**
 
-- *Another phone:* a paired phone shows a code that works for a few minutes.
-- *A lost phone:* removed from another paired phone.
-- *All phones lost, or a new owner:* a reset removes every phone, and the card
-  works again. A child can do this too, but the parents' phones stop working, so
+- *Another phone or computer:* a paired one shows a code that works for a few
+  minutes.
+- *A lost one:* removed from another paired device.
+- *All lost, or a new owner:* a reset removes every device, and the card
+  works again. A child can do this too, but the parents' devices stop working, so
   they will notice.
 
 **Weak spot:** anyone with the card or the email who can also reach the router can
@@ -89,21 +122,23 @@ reset it and take it over. Earlier owners keep that ability too.
 
 **Needed:** a flashing script that makes the keys and prints the card, and stores
 them where a reset does not erase them; a small pairing service on the router,
-reviewed by someone else before anything is sold; and a domain.
+reviewed by someone else before anything is sold; a domain; and the certificate
+service.
 
 **Open questions**
 
 - The prototype does not match this yet: it has no button press before the scan,
   and other grown-ups join the Wi-Fi that never sleeps with the same card. Here
-  the card stops working after pairing, so they would join from a paired phone.
+  the card stops working after pairing, so they would join from a paired device.
 - The button also pauses the kids' Wi-Fi. It should mean "pair" only while no
-  phone is paired.
+  device is paired.
 - Typing by hand when the camera fails: a short code needs a method that also
   proves the router is genuine, such as a password-authenticated key exchange.
 - Do OpenWrt's TLS library and both phone systems support the post-quantum
   exchange?
-- Passkeys belong to a web domain, which a router at home does not have. They
-  could later help a replaced phone get back in.
+- What does a parent with only a browser do if the certificate has run out? A
+  reset works, but loses the settings.
+- A computer with only a network cable cannot do the setup.
 
 ## Limits to be honest about
 

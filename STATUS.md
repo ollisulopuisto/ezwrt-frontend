@@ -447,7 +447,7 @@ Roughly in the order I would do them.
 - **A router for families, built on EZ-WRT.** The plan and a clickable prototype
   are in [family-router/](family-router/README.md). The prototype is not part of
   the app, and nothing in the plan has been tried on a router. How the first
-  phone would be paired is designed there, but not built.
+  phone or computer would be paired is designed there, but not built.
 
 ### Salvaged from `copilot/refactor-openwrt-installation`
 
