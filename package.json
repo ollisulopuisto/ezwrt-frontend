@@ -1,7 +1,7 @@
 {
   "name": "ezwrt",
   "private": true,
-  "version": "26.12.33",
+  "version": "26.12.34",
   "type": "module",
   "scripts": {
     "dev": "vite",

@@ -1,7 +1,7 @@
 // The life of a family router on real OpenWrt: sh family-router/test/openwrt/run.sh
 // Each test goes on where the one before it stopped.
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readdirSync, readFileSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { join } from 'node:path';
 import { after, before, it } from 'node:test';
@@ -14,14 +14,14 @@ const SETUP = {
 };
 let router, boot, spoil = false, asked = [];
 
+const files = new Map(readdirSync(RELEASES).map((name) => [`/${name}`, readFileSync(join(RELEASES, name))]));
+files.set('/wildcard/light-onlydomains.txt', '# Test\nads.example.com\n');
 const web = createServer((request, response) => {
   asked.push(request.url);
-  if (request.url === '/wildcard/light-onlydomains.txt') return response.end('# Test\nads.example.com\n');
-  try {
-    const file = readFileSync(join(RELEASES, request.url.slice(1)));
-    // One changed letter in the note.
-    response.end(spoil && request.url.endsWith('.json') ? file.toString().replace('"size":', '"Size":') : file);
-  } catch { response.writeHead(404).end(); }
+  const file = files.get(request.url);
+  if (!file) return response.writeHead(404).end();
+  // One changed letter in the note.
+  response.end(spoil && request.url.endsWith('.json') ? file.toString().replace('"size":', '"Size":') : file);
 });
 
 const ubus = async (session, object, method, args = {}) => {
