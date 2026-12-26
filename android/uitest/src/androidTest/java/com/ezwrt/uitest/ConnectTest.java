@@ -50,9 +50,15 @@ public class ConnectTest {
     }
 
     private void allowLocalNetworkIfAsked() {
-        UiObject2 allow = device.wait(
-            Until.findObject(By.res("com.android.permissioncontroller", "permission_allow_button")), 10_000);
-        if (allow != null) allow.click();
+        BySelector allow = By.res("com.android.permissioncontroller", "permission_allow_button");
+        if (!device.wait(Until.hasObject(allow), 10_000)) return;
+        // A tap while the question is still appearing can get lost.
+        for (int taps = 0; taps < 5; taps++) {
+            UiObject2 button = device.findObject(allow);
+            if (button != null) button.click();
+            if (device.wait(Until.gone(allow), 5_000)) return;
+        }
+        throw new AssertionError("The question about the local network does not go away");
     }
 
     /** Scrolls down and up again until that many matches are on screen. */
