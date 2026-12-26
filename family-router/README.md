@@ -64,7 +64,7 @@ must not load anything from others or pass it on.
 | Rule | Why |
 |---|---|
 | The setup Wi-Fi is off until the button is pressed, and off until a reset once a device is paired | Nothing to find or attack from a distance |
-| The code is accepted only over the setup Wi-Fi: not from the internet, the home Wi-Fi or a cable | A leaked code is useless elsewhere |
+| The code is accepted only over the setup Wi-Fi or a cable straight to one computer, during the same 10 minutes: not from the internet or the home Wi-Fi | A leaked code is useless elsewhere |
 | The network name is visible | Hiding it adds no real security, and makes joining less reliable |
 | The app uses HTTPS, and goes on only if the router's key matches the card | A browser cannot make that check, see below |
 | Each phone makes a key in its secure chip, unlocked by face or fingerprint. The router stores the public half | Works without internet, and there is no password to steal |
@@ -77,7 +77,8 @@ must not load anything from others or pass it on.
 Everything the phone app does must also work in the browser, both setup and
 everyday use.
 
-1. Press the button, join the setup Wi-Fi and type its password from the card.
+1. Press the button. Join the setup Wi-Fi with the password from the card, or
+   plug the computer into the router with a cable.
 2. The setup page opens, or the parent types the address on the card. They enter
    the setup code: five tries per button press, one device at a time.
 3. The router goes online and gets a real certificate for its own address, such
@@ -85,7 +86,7 @@ everyday use.
 4. The browser moves to that address over HTTPS. Only there does the parent
    create a passkey, or a password where passkeys do not work.
 
-Steps 1 and 2 use plain `http`. The setup Wi-Fi encrypts them, and a fake network
+Steps 1 and 2 use plain `http`. *By Wi-Fi*, the setup network encrypts them, and a fake network
 that does not know the password cannot complete the connection. Someone who has
 the card may still be able to listen in. A certificate the router makes itself
 would show a security warning, and teach parents to click past those.
@@ -103,6 +104,14 @@ may have expired on the shelf.
   still opens. A browser that uses its own DNS service may not find it.
 - Let's Encrypt limits new certificates per domain and week. Check the limit
   before selling many.
+
+*By cable*, the page is plain `http` too, but the parent can see which box the
+cable goes to. The danger is a cable that leads to the old box or a switch, where
+everyone on that network could reach the setup page. So:
+
+- It works only on the home (LAN) ports, never on the internet port.
+- The router accepts one computer. If it sees several devices or another router,
+  it refuses and says "Plug the cable straight into your computer."
 
 **The card and the email.** The card is printed. The receipt email carries the
 same code as a link to tap, because a phone cannot scan its own screen. The
@@ -138,7 +147,6 @@ service.
   exchange?
 - What does a parent with only a browser do if the certificate has run out? A
   reset works, but loses the settings.
-- A computer with only a network cable cannot do the setup.
 
 ## Limits to be honest about
 
@@ -156,6 +164,7 @@ service.
 5. Can it update itself, and go back if the internet does not return?
 6. Can the button switch on a Wi-Fi for 10 minutes, and do the card's details
    survive a reset?
+7. Can it tell one computer on a cable from a whole network, on every LAN port?
 
 ## To settle before selling
 
