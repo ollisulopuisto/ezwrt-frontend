@@ -1,7 +1,7 @@
 # Family router
 
 An idea for a product built on EZ-WRT, not a decision. Nothing in this folder is
-part of the app or its build.
+part of the EZ-WRT app or its build.
 
 **Goal:** give good used routers a second life with OpenWrt, and sell them to
 families with kids. The buyer never sees OpenWrt.
@@ -34,123 +34,92 @@ by a native speaker.
 | What can parents see? | Never what a child looks at | A selling point, and less sensitive data to protect |
 | Confirming a change | Pauses and bedtimes should not need it | EZ-WRT undoes a change that is not confirmed in 90 seconds, which would undo a pause |
 
-## Pairing the first device
+## The software
 
-A design, not built. The aim: only someone holding the card and standing at the
-router can become its first owner, and no parent ever handles a router password.
+A first version for the router, in `files/`. It works in tests, and has **never
+run on a real router**.
 
-**What the parent does**
+```bash
+node family-router/make-card.mjs           # secrets and a card for one router
+npm run test:family-router                 # needs Docker
+```
 
-1. Plug in the router and wait for the light.
-2. Press the button. The setup Wi-Fi comes on for 10 minutes.
-3. Scan the card. The app joins that Wi-Fi and pairs.
+`make-card.mjs` writes `cards/Setup-XXXX/`. Print its `card.html`. Copy its
+`files/` over a copy of `family-router/files/`, and give the result to OpenWrt's
+Image Builder as `FILES=`. Each router gets an image of its own, because only
+what is in the image survives a reset. The image needs `uhttpd uhttpd-mod-ubus
+rpcd ip-bridge` and no LuCI. Never commit `cards/`.
 
-**What the QR code holds**
+### Three networks
 
-`https://<domain>/pair#wifi=Setup-7F3K&pass=...&key=...&code=...`
+| Wi-Fi | For | Bedtime and breaks | Opens the page | Reaches |
+|---|---|---|---|---|
+| Home (the old name), and all cables | Kids, TVs, gadgets | Yes, except chosen devices | No | Internet |
+| Grown-ups | Parents | No | Yes | Internet, and Home for printing |
+| Guest, off at first | Visitors | No | No | Internet |
 
-| Part | Purpose |
-|---|---|
-| `wifi`, `pass` | Join the setup Wi-Fi: a random name without brand, model or serial number, and a long random password |
-| `key` | Fingerprint of the router's own key, so that a fake router is refused |
-| `code` | Registers the first phone or computer, then stops working until a reset |
+Two radios are enough: each sends out several names.
 
-It is a link so that the normal camera can open the app, or a page that leads to
-the app store. What follows the `#` is not sent to the website, and that page
-must not load anything from others or pass it on.
+### First setup, on a phone or a computer
 
-**Rules**
+1. Press the WPS button. The setup Wi-Fi comes on for 10 minutes.
+2. Scan the card's code, which is an ordinary Wi-Fi code, or type the password.
+   Or plug a computer straight into the router *before* pressing the button.
+3. Type the code from the card. Choose both Wi-Fi names and passwords, and a
+   password for the page.
+4. Join the grown-ups' Wi-Fi. The page is at `http://192.168.72.1`.
+
+None of this needs internet, an app, a domain or a certificate.
 
 | Rule | Why |
 |---|---|
-| The setup Wi-Fi is off until the button is pressed, and off until a reset once a device is paired | Nothing to find or attack from a distance |
-| The code is accepted only over the setup Wi-Fi or a cable straight to one computer, during the same 10 minutes: not from the internet or the home Wi-Fi | A leaked code is useless elsewhere |
-| The network name is visible | Hiding it adds no real security, and makes joining less reliable |
-| The app uses HTTPS, and goes on only if the router's key matches the card | A browser cannot make that check, see below |
-| Each phone makes a key in its secure chip, unlocked by face or fingerprint. The router stores the public half | Works without internet, and there is no password to steal |
-| A paired device may use the family features, not root | A stolen one cannot take over the system |
-| SSH is off. If support needs it: keys only, from inside the home only | No password to guess |
-| Post-quantum key exchange only as part of standard TLS (`X25519MLKEM768`) | Never our own cryptography. The Wi-Fi itself is not covered, so do not advertise it |
+| The setup Wi-Fi is off except for 10 minutes after the button | Nothing to find or attack from a distance |
+| The code works in that time only, for five tries, until one device has used it. A reset makes it work again | A leaked code is useless without pressing the button |
+| A cable counts only if there is one computer on it and no other router | A cable to the old box would show the page to everyone there |
+| The page opens only from the grown-ups' Wi-Fi | It is plain `http`: the Wi-Fi encrypts it, and the kids are not on that Wi-Fi |
+| The page's login can use the family features and nothing else. Root has no login and SSH is off | A stolen password does not take over the system |
+| Setup refuses one password for two things | The kids' password must not open the grown-ups' Wi-Fi |
 
-**Without a phone: a computer and its browser**
+After setup, the same button pauses Home for 30 minutes, or ends the break.
 
-Everything the phone app does must also work in the browser, both setup and
-everyday use.
+**Weak spots.** Anyone with the card who can reach the router can reset it and
+take it over; earlier owners keep that ability. A hacked device on the grown-ups'
+Wi-Fi, or a child who learns its password, can listen for the page's password.
+There is no limit on wrong passwords there.
 
-1. Press the button. Join the setup Wi-Fi with the password from the card, or
-   plug the computer into the router with a cable.
-2. The setup page opens, or the parent types the address on the card. They enter
-   the setup code: five tries per button press, one device at a time.
-3. The router goes online and gets a real certificate for its own address, such
-   as `7f3k.<domain>`.
-4. The browser moves to that address over HTTPS. Only there does the parent
-   create a passkey, or a password where passkeys do not work.
+**If the page's password is lost,** the only way back is a reset and the card.
 
-Steps 1 and 2 use plain `http`. *By Wi-Fi*, the setup network encrypts them, and a fake network
-that does not know the password cannot complete the connection. Someone who has
-the card may still be able to listen in. A certificate the router makes itself
-would show a security warning, and teach parents to click past those.
+**The card by email** can be the same page. The seller deletes the `cards/` folder
+once the router is flashed and the email is sent.
 
-The certificate cannot be put in at the factory: it lasts 90 days or less, and
-may have expired on the shelf.
+### Checked, and not
 
-- The router makes its own key, and the key never leaves it.
-- The certificate needs a small online service that handles the DNS records. If
-  that stays down, browsers show warnings once the certificate runs out. The
-  phone app is not affected.
-- Certificates are listed publicly, so the address is random.
-- A passkey belongs to one router's address, never to the shared domain.
-- With the internet down, the router answers for its own address, so the page
-  still opens. A browser that uses its own DNS service may not find it.
-- Let's Encrypt limits new certificates per domain and week. Check the limit
-  before selling many.
+| Checked | How |
+|---|---|
+| Setup, code, tries, login, permissions, pause, bedtime, guest | 21 tests on the real `rpcd`, `uhttpd` and `uci`, in CI |
+| Who reaches what, and that a running video stops while the TV and the parents go on | By hand, with the rules that the real `fw4` makes from these settings |
+| The page in four languages | By hand in Chromium at phone size |
 
-*By cable*, the page is plain `http` too, but the parent can see which box the
-cable goes to. The danger is a cable that leads to the old box or a switch, where
-everyone on that network could reach the setup page. So:
+Not checked: anything on a real router, IPv6, real phones, and whether phones open
+the setup page by themselves. Nobody else has reviewed the security.
 
-- It works only on the home (LAN) ports, never on the internet port.
-- The router accepts one computer. If it sees several devices or another router,
-  it refuses and says "Plug the cable straight into your computer."
+### Not built yet
 
-**The card and the email.** The card is printed. The receipt email carries the
-same code as a link to tap, because a phone cannot scan its own screen. The
-seller deletes their copy once it is sent.
+- Ad blocking and automatic updates, both promised on the card.
+- An image build. An ordinary update image would lack the card, and a reset after
+  it would leave the router without a way in.
+- Checking the old Wi-Fi's password, as the prototype does.
+- Breaks for one child, and different bedtimes on different days.
 
-**Later on**
+### Later on
 
-- *Another phone or computer:* a paired one shows a code that works for a few
-  minutes.
-- *A lost one:* removed from another paired device.
-- *All lost, or a new owner:* a reset removes every device, and the card
-  works again. A child can do this too, but the parents' devices stop working, so
-  they will notice.
-
-**Weak spot:** anyone with the card or the email who can also reach the router can
-reset it and take it over. Earlier owners keep that ability too.
-
-**Needed:** a flashing script that makes the keys and prints the card, and stores
-them where a reset does not erase them; a small pairing service on the router,
-reviewed by someone else before anything is sold; a domain; and the certificate
-service.
-
-**Open questions**
-
-- The prototype does not match this yet: it has no button press before the scan,
-  and other grown-ups join the Wi-Fi that never sleeps with the same card. Here
-  the card stops working after pairing, so they would join from a paired device.
-- The button also pauses the kids' Wi-Fi. It should mean "pair" only while no
-  device is paired.
-- Typing by hand when the camera fails: a short code needs a method that also
-  proves the router is genuine, such as a password-authenticated key exchange.
-- Do OpenWrt's TLS library and both phone systems support the post-quantum
-  exchange?
-- What does a parent with only a browser do if the certificate has run out? A
-  reset works, but loses the settings.
+- A phone app that signs in with a key from the phone's secure chip.
+- Real certificates and passkeys. They need a domain and a small online service.
 
 ## Limits to be honest about
 
 - Mobile data is out of reach.
+- During bedtime, the grown-ups' Wi-Fi cannot use a printer that does not stay on.
 - Ad blocking will not stop most YouTube ads or ads inside many apps.
 - If the old box keeps its Wi-Fi on, kids can use that instead.
 
@@ -164,7 +133,9 @@ service.
 5. Can it update itself, and go back if the internet does not return?
 6. Can the button switch on a Wi-Fi for 10 minutes, and do the card's details
    survive a reset?
-7. Can it tell one computer on a cable from a whole network, on every LAN port?
+7. Do phones open the setup page by themselves?
+8. Does nothing get past bedtime over IPv6?
+9. Can it tell one computer on a cable from a whole network, on every LAN port?
 
 ## To settle before selling
 

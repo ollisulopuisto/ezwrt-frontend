@@ -1,0 +1,11 @@
+{
+  "unauthenticated": {
+    "description": "First setup. The router checks the button and the code itself",
+    "read": { "ubus": { "family": [ "info", "setup" ] } }
+  },
+  "family": {
+    "description": "Everything a parent can do. No uci, files or root",
+    "read": { "ubus": { "family": [ "state" ] } },
+    "write": { "ubus": { "family": [ "pause", "bedtime", "guest", "always_on" ] } }
+  }
+}

@@ -1,0 +1,2 @@
+#!/bin/sh
+cat /tmp/fdb 2>/dev/null

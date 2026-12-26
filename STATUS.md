@@ -446,9 +446,10 @@ Roughly in the order I would do them.
 ## Ideas (not decided)
 
 - **A router for families, built on EZ-WRT.** The plan and a clickable prototype
-  are in [family-router/](family-router/README.md). The prototype is not part of
-  the app, and nothing in the plan has been tried on a router. How the first
-  phone or computer would be paired is designed there, but not built.
+  are in [family-router/](family-router/README.md). A first
+  version of the router's software is there too: three Wi-Fi networks, setup with
+  a card and the button, pause, bedtime and guests. It passes tests on the real
+  `rpcd` and `uhttpd`, and has never run on a router. None of it is part of the app.
 
 ### Salvaged from `copilot/refactor-openwrt-installation`
 
